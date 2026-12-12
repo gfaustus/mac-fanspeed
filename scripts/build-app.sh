@@ -2,7 +2,7 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-BUILD_DIR="$ROOT/.build/release"
+BUILD_DIR="$ROOT/.build/out/Products/Release"
 APP_DIR="$ROOT/dist/FanSpeed.app"
 SIGNING_IDENTITY=${CODE_SIGN_IDENTITY:-}
 
@@ -17,7 +17,21 @@ if [ -z "$SIGNING_IDENTITY" ]; then
 fi
 
 cd "$ROOT"
-swift build -c release
+swift build -c release --arch arm64 --arch x86_64
+
+FANSPEED_ARCHS=$(lipo -archs "$BUILD_DIR/FanSpeed")
+HELPER_ARCHS=$(lipo -archs "$BUILD_DIR/fanspeed_helper")
+
+for ARCH in arm64 x86_64; do
+	case "$FANSPEED_ARCHS" in
+		*$ARCH*) ;;
+		*) echo "Missing $ARCH architecture in FanSpeed" >&2; exit 1 ;;
+	esac
+	case "$HELPER_ARCHS" in
+		*$ARCH*) ;;
+		*) echo "Missing $ARCH architecture in fanspeed_helper" >&2; exit 1 ;;
+	esac
+done
 
 rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
