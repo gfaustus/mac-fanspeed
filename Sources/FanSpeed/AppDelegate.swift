@@ -33,7 +33,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         updateStatusButton()
         controller.startMonitoring()
 
-        if !controller.isHelperInstalled &&
+        if controller.hasFans && !controller.isHelperInstalled &&
             (controller.mode != .automatic || FileManager.default.fileExists(atPath: SMCClient.legacyHelperPath)) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
                 self?.controller.authorizeAndApply()
@@ -47,7 +47,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     public func updateStatusButton() {
         guard let button = statusItem?.button else { return }
-        let symbol = controller.mode == .automatic ? "fanblades" : "fanblades.fill"
+        let symbol: String
+        if !controller.hasFans || controller.effectiveDisplayStyle == .temperatureOnly {
+            symbol = "thermometer.medium"
+        } else {
+            symbol = controller.mode == .automatic ? "fanblades" : "fanblades.fill"
+        }
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "FanSpeed")
         button.image?.isTemplate = true
         button.title = controller.showMenuBarText ? " \(controller.menuBarLabel)" : ""

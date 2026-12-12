@@ -94,5 +94,29 @@ enum FanSpeedApp {
             let pixelSize = try AppDelegate.renderSnapshotPNG(controller: controller, to: fileURL)
             print("Rendered \(fileURL.path) (\(Int(pixelSize.width))x\(Int(pixelSize.height)))")
         }
+
+        let fanlessController = FanController(hardware: FanlessPreviewHardware(), defaults: suite)
+        let fanlessURL = dirURL.appendingPathComponent("preview_fanless.png")
+        let fanlessSize = try AppDelegate.renderSnapshotPNG(controller: fanlessController, to: fanlessURL)
+        print("Rendered \(fanlessURL.path) (\(Int(fanlessSize.width))x\(Int(fanlessSize.height)))")
     }
+}
+
+private struct FanlessPreviewHardware: FanHardwareControlling {
+    var isHelperInstalled: Bool { false }
+
+    func readSnapshot() throws -> ThermalSnapshot {
+        ThermalSnapshot(
+            cpuPeakC: 44.0,
+            cpuAverageC: 39.0,
+            gpuPeakC: 41.0,
+            systemWarmestC: 46.0,
+            palmRestC: 31.0,
+            fans: []
+        )
+    }
+
+    func applyAutomaticMode() throws {}
+    func applyManualSpeed(rpm: Double) throws {}
+    func installHelperAndApply(mode: FanControlMode, rpm: Double) throws {}
 }

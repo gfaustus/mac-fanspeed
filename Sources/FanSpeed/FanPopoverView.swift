@@ -70,28 +70,38 @@ public struct FanPopoverView: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             headerSection
-            tachometerSection
-            modePickerSection
 
-            if controller.requiresAuthorization || (!controller.isHelperInstalled && controller.mode != .automatic) {
-                authorizationBanner
-            }
-
-            Group {
-                switch controller.mode {
-                case .automatic:
-                    automaticModeSection
-                case .manual:
-                    manualModeSection
-                case .curve:
-                    curveModeSection
+            if controller.hasFans {
+                if controller.effectiveDisplayStyle != .temperatureOnly || controller.selectedTab == .custom {
+                    tachometerSection
                 }
+                modePickerSection
+
+                if controller.requiresAuthorization || (!controller.isHelperInstalled && controller.mode != .automatic) {
+                    authorizationBanner
+                }
+
+                Group {
+                    switch controller.mode {
+                    case .automatic:
+                        automaticModeSection
+                    case .manual:
+                        manualModeSection
+                    case .curve:
+                        curveModeSection
+                    }
+                }
+            } else {
+                automaticModeSection
+                passiveTelemetrySection
             }
 
             footerSection
         }
         .padding(14)
         .frame(width: 380)
+        .animation(.easeInOut(duration: 0.18), value: controller.mode)
+        .animation(.easeInOut(duration: 0.18), value: controller.displayStyle)
         .onAppear {
             syncManualText()
             if selectedPointID == nil {
@@ -105,6 +115,9 @@ public struct FanPopoverView: View {
     }
 
     private var statusIndicatorColor: Color {
+        if !controller.hasFans {
+            return .green
+        }
         if controller.requiresAuthorization {
             return .orange
         }
@@ -120,22 +133,30 @@ public struct FanPopoverView: View {
             .replacingOccurrences(of: "-", with: " ")
     }
 
+    private var headerIconName: String {
+        if !controller.hasFans || controller.effectiveDisplayStyle == .temperatureOnly {
+            return "thermometer.medium"
+        }
+        return controller.mode == .automatic ? "fanblades" : "fanblades.fill"
+    }
+
     private var headerSection: some View {
         let currentTemp = controller.currentSensorTemperatureC
         let tempColor = ThermalPalette.color(forTemperatureC: currentTemp)
+        let primaryFan = controller.snapshot.primaryFan
 
         return HStack(spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(tempColor.opacity(0.16))
                     .frame(width: 30, height: 30)
-                Image(systemName: controller.mode == .automatic ? "fanblades" : "fanblades.fill")
+                Image(systemName: headerIconName)
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(tempColor)
             }
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("FanSpeed")
+                Text(controller.hasFans ? "FanSpeed" : "FanSpeed Thermal")
                     .font(.system(size: 14, weight: .bold))
                 HStack(spacing: 5) {
                     Circle()
@@ -150,11 +171,19 @@ public struct FanPopoverView: View {
 
             Spacer(minLength: 8)
 
-            metricPill(
-                label: controller.sensorSource.title,
-                value: "\(Int(currentTemp.rounded()))°C",
-                tint: tempColor
-            )
+            if controller.effectiveDisplayStyle == .fanSpeedOnly && controller.hasFans {
+                metricPill(
+                    label: "Fan Speed",
+                    value: "\(Int(primaryFan.actualRPM.rounded())) RPM",
+                    tint: tempColor
+                )
+            } else {
+                metricPill(
+                    label: controller.sensorSource.title,
+                    value: "\(Int(currentTemp.rounded()))°C",
+                    tint: tempColor
+                )
+            }
         }
     }
 
@@ -293,24 +322,47 @@ public struct FanPopoverView: View {
     }
 
     private var modePickerSection: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 6) {
             Picker(
                 "Mode",
                 selection: Binding(
-                    get: { controller.mode },
-                    set: { newMode in
+                    get: { controller.selectedTab },
+                    set: { newTab in
                         DispatchQueue.main.async {
-                            controller.userSelectedMode(newMode)
+                            controller.userSelectedTab(newTab)
                         }
                     }
                 )
             ) {
-                ForEach(FanControlMode.allCases, id: \.self) { mode in
-                    Text(mode.title).tag(mode)
+                ForEach(FanControlTab.allCases) { tab in
+                    Text(tab.title).tag(tab)
                 }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+
+            if controller.selectedTab == .custom {
+                Picker(
+                    "Custom Mode",
+                    selection: Binding(
+                        get: { controller.activeCustomMode },
+                        set: { customMode in
+                            DispatchQueue.main.async {
+                                controller.userSelectedCustomMode(customMode)
+                            }
+                        }
+                    )
+                ) {
+                    ForEach(CustomControlMode.allCases) { customMode in
+                        Text(customMode.title).tag(customMode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+                .padding(.horizontal, 36)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
 
             Text(controller.mode.summary)
                 .font(.system(size: 11))
@@ -349,19 +401,61 @@ public struct FanPopoverView: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Text("Click any card to set primary sensor")
+                Text("Click any card to select active sensor")
                     .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
             }
 
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+            HStack(spacing: 8) {
                 ForEach(TemperatureSensorSource.allCases, id: \.self) { source in
                     sensorCard(
                         source: source,
                         temperatureC: controller.snapshot.temperature(for: source)
                     )
                 }
+            }
+        }
+        .hudCard(padding: 10)
+    }
+
+    private var passiveTelemetrySection: some View {
+        let cpuAvg = controller.snapshot.cpuAverageC
+        let palmTemp = controller.snapshot.palmRestC ?? controller.snapshot.cpuAverageC
+        let palmLabel = controller.snapshot.palmRestC != nil ? "Palm Rest" : "Thermal Average"
+
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("Passive Enclosure Readings")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+
+            HStack(spacing: 12) {
+                HStack {
+                    Text("CPU Average")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("\(Int(cpuAvg.rounded()))°C")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(ThermalPalette.color(forTemperatureC: cpuAvg))
+                        .monospacedDigit()
+                }
+                .frame(maxWidth: .infinity)
+
+                Divider()
+                    .frame(height: 14)
+
+                HStack {
+                    Text(palmLabel)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("\(Int(palmTemp.rounded()))°C")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(ThermalPalette.color(forTemperatureC: palmTemp))
+                        .monospacedDigit()
+                }
+                .frame(maxWidth: .infinity)
             }
         }
         .hudCard(padding: 10)
@@ -377,23 +471,24 @@ public struct FanPopoverView: View {
                 controller.sensorSource = source
             }
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 4) {
+                    Text(source.title)
+                        .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? .primary : .secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 2)
                     if isSelected {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 10))
                             .foregroundStyle(Color.accentColor)
                     }
-                    Text(source.title)
-                        .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? .primary : .secondary)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text("\(Int(temperatureC.rounded()))°C")
-                        .font(.system(size: 12, weight: .bold, design: .rounded))
-                        .foregroundStyle(tint)
-                        .monospacedDigit()
                 }
+
+                Text("\(Int(temperatureC.rounded()))°C")
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .foregroundStyle(tint)
+                    .monospacedDigit()
 
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
@@ -406,8 +501,9 @@ public struct FanPopoverView: View {
                 }
                 .frame(height: 4)
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 9)
             .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(isSelected ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.05))
@@ -483,8 +579,8 @@ public struct FanPopoverView: View {
             }
 
             HStack(spacing: 6) {
-                ForEach([0, 25, 50, 75, 100], id: \.self) { presetPercent in
-                    manualPresetButton(percent: presetPercent, fan: fan)
+                ForEach(FixedSpeedPreset.allCases) { preset in
+                    manualPresetButton(preset: preset, fan: fan)
                 }
             }
         }
@@ -507,26 +603,25 @@ public struct FanPopoverView: View {
     }
 
     @ViewBuilder
-    private func manualPresetButton(percent: Int, fan: FanReading) -> some View {
-        let title = percent == 0 ? "Min" : (percent == 100 ? "Max" : "\(percent)%")
+    private func manualPresetButton(preset: FixedSpeedPreset, fan: FanReading) -> some View {
         let presetRPM = FanCurve.rpm(
-            forPercent: Double(percent),
+            forPercent: preset.percent,
             minimumRPM: fan.minimumRPM,
             maximumRPM: fan.maximumRPM
         )
         let isActive = abs(controller.manualRPM - presetRPM) <= 50.0
 
         if isActive {
-            Button(title) {
-                controller.setManualPercent(Double(percent))
+            Button(preset.title) {
+                controller.setManualPercent(preset.percent)
                 controller.commitManualRPMFromUI()
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
             .frame(maxWidth: .infinity)
         } else {
-            Button(title) {
-                controller.setManualPercent(Double(percent))
+            Button(preset.title) {
+                controller.setManualPercent(preset.percent)
                 controller.commitManualRPMFromUI()
             }
             .buttonStyle(.bordered)
@@ -600,7 +695,7 @@ public struct FanPopoverView: View {
             selectedPointControls(fan: fan)
 
             HStack(spacing: 6) {
-                Text(activePreset == nil ? "Custom" : "Presets")
+                Text(activePreset == nil ? "Edited" : "Presets")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .frame(width: 44, alignment: .leading)
@@ -749,16 +844,55 @@ public struct FanPopoverView: View {
 
     private var footerSection: some View {
         VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 14) {
-                Toggle("Show RPM in Menu Bar", isOn: $controller.showMenuBarText)
+            HStack(spacing: 8) {
+                Toggle(controller.hasFans ? "Menu Bar" : "Show Temp in Menu Bar", isOn: $controller.showMenuBarText)
                     .toggleStyle(.checkbox)
                     .font(.system(size: 11))
 
-                Spacer()
+                Spacer(minLength: 4)
 
-                Toggle("Restore Auto on Quit", isOn: $controller.restoreAutomaticOnQuit)
-                    .toggleStyle(.checkbox)
-                    .font(.system(size: 11))
+                if controller.hasFans && controller.showMenuBarText {
+                    Picker(
+                        "Display",
+                        selection: Binding(
+                            get: { controller.displayStyle },
+                            set: { style in
+                                DispatchQueue.main.async {
+                                    controller.displayStyle = style
+                                }
+                            }
+                        )
+                    ) {
+                        ForEach(MenuBarDisplayStyle.allCases) { style in
+                            Text(style.title).tag(style)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.mini)
+                    .frame(width: 132)
+
+                    if controller.displayStyle != .fanSpeedOnly && controller.mode == .manual {
+                        Picker(
+                            "Sensor",
+                            selection: Binding(
+                                get: { controller.sensorSource },
+                                set: { source in
+                                    DispatchQueue.main.async {
+                                        controller.sensorSource = source
+                                    }
+                                }
+                            )
+                        ) {
+                            ForEach(TemperatureSensorSource.allCases, id: \.self) { source in
+                                Text(source.title).tag(source)
+                            }
+                        }
+                        .labelsHidden()
+                        .controlSize(.mini)
+                        .frame(width: 96)
+                    }
+                }
             }
 
             HStack {
@@ -771,7 +905,15 @@ public struct FanPopoverView: View {
                 .toggleStyle(.checkbox)
                 .font(.system(size: 11))
 
-                Spacer()
+                if controller.hasFans {
+                    Spacer(minLength: 8)
+                    Toggle("Restore on Quit", isOn: $controller.restoreAutomaticOnQuit)
+                        .toggleStyle(.checkbox)
+                        .font(.system(size: 11))
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
 
                 Button {
                     controller.refresh()

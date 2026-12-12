@@ -132,7 +132,15 @@ public final class SMCClient: FanHardwareControlling, @unchecked Sendable {
         let connection = try openConnection()
         defer { IOServiceClose(connection) }
 
-        let fanCount = max(1, Int((try? readDouble(key: "FNum", connection: connection)) ?? 1.0))
+        let rawFanCount = Int((try? readDouble(key: "FNum", connection: connection)) ?? 0.0)
+        let fanCount: Int
+        if rawFanCount > 0 {
+            fanCount = rawFanCount
+        } else if (try? readDouble(key: "F0Mx", connection: connection)) != nil {
+            fanCount = 1
+        } else {
+            fanCount = 0
+        }
         var fans: [FanReading] = []
 
         for index in 0..<fanCount {

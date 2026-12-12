@@ -1,6 +1,41 @@
 import CoreGraphics
 import Foundation
 
+public enum FanControlTab: String, CaseIterable, Identifiable, Sendable {
+    case auto
+    case custom
+
+    public var id: Self { self }
+
+    public var title: String {
+        switch self {
+        case .auto: "Auto"
+        case .custom: "Custom"
+        }
+    }
+}
+
+public enum CustomControlMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case tempGraph
+    case fixedSpeed
+
+    public var id: Self { self }
+
+    public var title: String {
+        switch self {
+        case .tempGraph: "Temp Graph"
+        case .fixedSpeed: "Fixed Speed"
+        }
+    }
+
+    public var controlMode: FanControlMode {
+        switch self {
+        case .tempGraph: .curve
+        case .fixedSpeed: .manual
+        }
+    }
+}
+
 public enum FanControlMode: String, Codable, CaseIterable, Equatable, Sendable {
     case automatic
     case manual
@@ -8,8 +43,8 @@ public enum FanControlMode: String, Codable, CaseIterable, Equatable, Sendable {
 
     public var title: String {
         switch self {
-        case .automatic: "Automatic"
-        case .manual: "Manual"
+        case .automatic: "Auto"
+        case .manual: "Fixed Speed"
         case .curve: "Temp Graph"
         }
     }
@@ -17,27 +52,73 @@ public enum FanControlMode: String, Codable, CaseIterable, Equatable, Sendable {
     public var summary: String {
         switch self {
         case .automatic:
-            "System thermal controller manages fan speed automatically"
+            "macOS steers fan speed from live system thermals"
         case .manual:
-            "Locks fans to your selected fixed RPM target"
+            "Fans hold the exact RPM target you choose"
         case .curve:
-            "Adjusts fan speed dynamically along your custom temperature graph"
+            "Fans follow your custom temperature graph in real time"
+        }
+    }
+
+    public var tab: FanControlTab {
+        self == .automatic ? .auto : .custom
+    }
+
+    public var customMode: CustomControlMode? {
+        switch self {
+        case .automatic: nil
+        case .manual: .fixedSpeed
+        case .curve: .tempGraph
+        }
+    }
+}
+
+public enum FixedSpeedPreset: Int, CaseIterable, Identifiable, Sendable {
+    case minimum = 0
+    case half = 50
+    case maximum = 100
+
+    public var id: Self { self }
+
+    public var percent: Double {
+        Double(rawValue)
+    }
+
+    public var title: String {
+        switch self {
+        case .minimum: "Min"
+        case .half: "Half"
+        case .maximum: "Max"
+        }
+    }
+}
+
+public enum MenuBarDisplayStyle: String, Codable, CaseIterable, Identifiable, Sendable {
+    case temperatureOnly
+    case fanSpeedOnly
+    case both
+
+    public var id: Self { self }
+
+    public var title: String {
+        switch self {
+        case .temperatureOnly: "Temp"
+        case .fanSpeedOnly: "Fan"
+        case .both: "Both"
         }
     }
 }
 
 public enum TemperatureSensorSource: String, Codable, CaseIterable, Equatable, Sendable {
     case cpuPeak
-    case cpuAverage
     case gpuPeak
     case systemWarmest
 
     public var title: String {
         switch self {
         case .cpuPeak: "CPU Peak"
-        case .cpuAverage: "CPU Average"
         case .gpuPeak: "GPU Peak"
-        case .systemWarmest: "System Warmest"
+        case .systemWarmest: "System"
         }
     }
 }
@@ -204,14 +285,12 @@ public struct CurvePoint: Codable, Equatable, Identifiable, Sendable {
 public enum CurvePreset: String, CaseIterable, Equatable, Sendable {
     case quiet
     case balanced
-    case cooling
     case maxCooling
 
     public var title: String {
         switch self {
         case .quiet: "Quiet"
         case .balanced: "Balanced"
-        case .cooling: "Cooling"
         case .maxCooling: "Max Cooling"
         }
     }
@@ -231,13 +310,6 @@ public enum CurvePreset: String, CaseIterable, Equatable, Sendable {
                 CurvePoint(temperatureC: 58, speedPercent: 42),
                 CurvePoint(temperatureC: 72, speedPercent: 75),
                 CurvePoint(temperatureC: 85, speedPercent: 100)
-            ]
-        case .cooling:
-            [
-                CurvePoint(temperatureC: 35, speedPercent: 30),
-                CurvePoint(temperatureC: 50, speedPercent: 55),
-                CurvePoint(temperatureC: 65, speedPercent: 85),
-                CurvePoint(temperatureC: 78, speedPercent: 100)
             ]
         case .maxCooling:
             [
@@ -424,10 +496,13 @@ public struct ThermalSnapshot: Codable, Equatable, Sendable {
     public func temperature(for source: TemperatureSensorSource) -> Double {
         switch source {
         case .cpuPeak: cpuPeakC
-        case .cpuAverage: cpuAverageC
         case .gpuPeak: gpuPeakC
         case .systemWarmest: systemWarmestC
         }
+    }
+
+    public var hasFans: Bool {
+        !fans.isEmpty
     }
 
     public var primaryFan: FanReading {

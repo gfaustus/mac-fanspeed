@@ -6,6 +6,9 @@ public final class FanController: ObservableObject {
     @Published public private(set) var snapshot: ThermalSnapshot
     @Published public var mode: FanControlMode {
         didSet {
+            if let custom = mode.customMode {
+                lastCustomMode = custom
+            }
             saveSettings()
             if oldValue != mode {
                 lastAppliedRPM = nil
@@ -14,15 +17,27 @@ public final class FanController: ObservableObject {
             }
         }
     }
+    @Published public private(set) var lastCustomMode: CustomControlMode {
+        didSet {
+            saveSettings()
+        }
+    }
     @Published public var sensorSource: TemperatureSensorSource {
         didSet {
             saveSettings()
             if oldValue != sensorSource {
                 smoothingState.reset(to: snapshot.temperature(for: sensorSource))
-                if mode == .curve {
+                if mode == .curve && hasFans {
                     applyCurrentControlState(force: true)
                 }
             }
+            onStatusBarChange?()
+        }
+    }
+    @Published public var displayStyle: MenuBarDisplayStyle {
+        didSet {
+            saveSettings()
+            onStatusBarChange?()
         }
     }
     @Published public var smoothingPreset: FanSmoothingPreset {
@@ -69,7 +84,9 @@ public final class FanController: ObservableObject {
 
     private enum Keys {
         static let mode = "fanspeed.mode"
+        static let lastCustomMode = "fanspeed.lastCustomMode"
         static let sensorSource = "fanspeed.sensorSource"
+        static let displayStyle = "fanspeed.displayStyle"
         static let smoothingPreset = "fanspeed.smoothingPreset"
         static let manualRPM = "fanspeed.manualRPM"
         static let curve = "fanspeed.curve"
@@ -105,18 +122,36 @@ public final class FanController: ObservableObject {
         self.snapshot = initialSnapshot
         self.wasHardwareForced = initialSnapshot.primaryFan.isForcedMode
 
+        let resolvedMode: FanControlMode
         if let rawMode = defaults.string(forKey: Keys.mode),
            let savedMode = FanControlMode(rawValue: rawMode) {
-            self.mode = savedMode
+            resolvedMode = savedMode
         } else {
-            self.mode = initialSnapshot.primaryFan.isForcedMode ? .manual : .automatic
+            resolvedMode = initialSnapshot.primaryFan.isForcedMode ? .manual : .automatic
         }
+
+        if let rawCustom = defaults.string(forKey: Keys.lastCustomMode),
+           let savedCustom = CustomControlMode(rawValue: rawCustom) {
+            self.lastCustomMode = savedCustom
+        } else if let initialCustom = resolvedMode.customMode {
+            self.lastCustomMode = initialCustom
+        } else {
+            self.lastCustomMode = .tempGraph
+        }
+        self.mode = resolvedMode
 
         if let rawSource = defaults.string(forKey: Keys.sensorSource),
            let savedSource = TemperatureSensorSource(rawValue: rawSource) {
             self.sensorSource = savedSource
         } else {
             self.sensorSource = .cpuPeak
+        }
+
+        if let rawDisplay = defaults.string(forKey: Keys.displayStyle),
+           let savedDisplay = MenuBarDisplayStyle(rawValue: rawDisplay) {
+            self.displayStyle = savedDisplay
+        } else {
+            self.displayStyle = .both
         }
 
         if let rawSmoothing = defaults.string(forKey: Keys.smoothingPreset),
@@ -167,6 +202,14 @@ public final class FanController: ObservableObject {
         refresh()
     }
 
+    public var hasFans: Bool {
+        snapshot.hasFans
+    }
+
+    public var effectiveDisplayStyle: MenuBarDisplayStyle {
+        hasFans ? displayStyle : .temperatureOnly
+    }
+
     public var currentSensorTemperatureC: Double {
         snapshot.temperature(for: sensorSource)
     }
@@ -214,7 +257,14 @@ public final class FanController: ObservableObject {
     public var menuBarLabel: String {
         let temp = Int(currentSensorTemperatureC.rounded())
         let rpm = Int(snapshot.primaryFan.actualRPM.rounded())
-        return "\(temp)°C \(rpm) RPM"
+        switch effectiveDisplayStyle {
+        case .temperatureOnly:
+            return "\(temp)°C"
+        case .fanSpeedOnly:
+            return "\(rpm) RPM"
+        case .both:
+            return "\(temp)°C \(rpm) RPM"
+        }
     }
 
     public func startMonitoring() {
@@ -230,7 +280,7 @@ public final class FanController: ObservableObject {
     public func shutDown() {
         timer?.invalidate()
         timer = nil
-        if restoreAutomaticOnQuit && mode != .automatic {
+        if hasFans && restoreAutomaticOnQuit && mode != .automatic {
             try? hardware.applyAutomaticMode()
         }
     }
@@ -246,10 +296,20 @@ public final class FanController: ObservableObject {
             smoothingState.recordTemperature(newSnapshot.temperature(for: sensorSource), preset: smoothingPreset)
             isHelperInstalled = hardware.isHelperInstalled
 
+            guard newSnapshot.hasFans else {
+                requiresAuthorization = false
+                lastAppliedRPM = nil
+                statusMessage = "Passive thermal monitoring active"
+                onStatusBarChange?()
+                return
+            }
+
             switch mode {
             case .automatic:
                 if newSnapshot.primaryFan.isForcedMode && !(requiresAuthorization && !isHelperInstalled) {
                     applyCurrentControlState(force: true)
+                } else {
+                    statusMessage = "Auto system control active"
                 }
             case .manual:
                 if lastAppliedRPM == nil && !(requiresAuthorization && !isHelperInstalled) {
@@ -265,6 +325,28 @@ public final class FanController: ObservableObject {
             statusMessage = error.localizedDescription
             onStatusBarChange?()
         }
+    }
+
+    public var selectedTab: FanControlTab {
+        mode.tab
+    }
+
+    public var activeCustomMode: CustomControlMode {
+        mode.customMode ?? lastCustomMode
+    }
+
+    public func userSelectedTab(_ tab: FanControlTab) {
+        switch tab {
+        case .auto:
+            userSelectedMode(.automatic)
+        case .custom:
+            userSelectedMode(lastCustomMode.controlMode)
+        }
+    }
+
+    public func userSelectedCustomMode(_ customMode: CustomControlMode) {
+        lastCustomMode = customMode
+        userSelectedMode(customMode.controlMode)
     }
 
     public func userSelectedMode(_ newMode: FanControlMode) {
@@ -348,6 +430,13 @@ public final class FanController: ObservableObject {
     }
 
     public func applyCurrentControlState(force: Bool) {
+        guard hasFans else {
+            requiresAuthorization = false
+            lastAppliedRPM = nil
+            statusMessage = "Passive thermal monitoring active"
+            onStatusBarChange?()
+            return
+        }
         let target = computedTargetRPM
         do {
             switch mode {
@@ -357,7 +446,7 @@ public final class FanController: ObservableObject {
                 }
                 requiresAuthorization = false
                 lastAppliedRPM = nil
-                statusMessage = "Automatic system control"
+                statusMessage = "Auto system control active"
             case .manual:
                 try hardware.applyManualSpeed(rpm: target)
                 isHelperInstalled = hardware.isHelperInstalled
@@ -367,7 +456,7 @@ public final class FanController: ObservableObject {
                     snapshot = updated
                     wasHardwareForced = updated.primaryFan.isForcedMode
                 }
-                statusMessage = "Manual target \(Int(target)) RPM active"
+                statusMessage = "Fixed speed \(Int(target)) RPM active"
             case .curve:
                 let fan = snapshot.primaryFan
                 guard let nextRPM = smoothingState.nextTargetRPM(
@@ -403,7 +492,9 @@ public final class FanController: ObservableObject {
 
     private func saveSettings() {
         defaults.set(mode.rawValue, forKey: Keys.mode)
+        defaults.set(lastCustomMode.rawValue, forKey: Keys.lastCustomMode)
         defaults.set(sensorSource.rawValue, forKey: Keys.sensorSource)
+        defaults.set(displayStyle.rawValue, forKey: Keys.displayStyle)
         defaults.set(smoothingPreset.rawValue, forKey: Keys.smoothingPreset)
         defaults.set(manualRPM, forKey: Keys.manualRPM)
         defaults.set(restoreAutomaticOnQuit, forKey: Keys.restoreAuto)

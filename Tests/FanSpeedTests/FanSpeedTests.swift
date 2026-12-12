@@ -337,9 +337,92 @@ struct FanSpeedTests {
         #expect(ThermalPalette.band(forTemperatureC: 82) == .hot)
     }
 
+    @Test("Progressive disclosure tabs, display customization, and fanless mode")
+    @MainActor
+    func progressiveDisclosureAndFanlessMode() throws {
+        #expect(FanControlTab.allCases.count <= 3)
+        #expect(CustomControlMode.allCases.count <= 3)
+        #expect(MenuBarDisplayStyle.allCases.count <= 3)
+        #expect(TemperatureSensorSource.allCases.count <= 3)
+        #expect(FixedSpeedPreset.allCases.count <= 3)
+        #expect(CurvePreset.allCases.count <= 3)
+        #expect(FanSmoothingPreset.allCases.count <= 3)
+
+        let suiteName = "local.fanspeed.disclosure.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let fanSnapshot = ThermalSnapshot(
+            cpuPeakC: 54.0,
+            cpuAverageC: 48.0,
+            gpuPeakC: 61.0,
+            systemWarmestC: 64.0,
+            palmRestC: 33.0,
+            fans: [
+                FanReading(
+                    index: 0,
+                    actualRPM: 2450,
+                    minimumRPM: 1200,
+                    maximumRPM: 7200,
+                    targetRPM: 2450,
+                    isForcedMode: false
+                )
+            ]
+        )
+
+        let mock = MockFanHardware(snapshot: fanSnapshot)
+        let controller = FanController(hardware: mock, defaults: defaults)
+        #expect(controller.hasFans == true)
+        #expect(controller.selectedTab == .auto)
+
+        controller.userSelectedTab(.custom)
+        #expect(controller.selectedTab == .custom)
+        #expect(controller.mode == .curve)
+
+        controller.userSelectedCustomMode(.fixedSpeed)
+        #expect(controller.mode == .manual)
+        #expect(controller.lastCustomMode == .fixedSpeed)
+
+        controller.userSelectedTab(.auto)
+        #expect(controller.mode == .automatic)
+        controller.userSelectedTab(.custom)
+        #expect(controller.mode == .manual)
+
+        controller.sensorSource = .gpuPeak
+        controller.displayStyle = .temperatureOnly
+        #expect(controller.menuBarLabel == "61°C")
+
+        controller.displayStyle = .fanSpeedOnly
+        #expect(controller.menuBarLabel == "2450 RPM")
+
+        controller.displayStyle = .both
+        #expect(controller.menuBarLabel == "61°C 2450 RPM")
+
+        let fanlessSnapshot = ThermalSnapshot(
+            cpuPeakC: 47.0,
+            cpuAverageC: 42.0,
+            gpuPeakC: 45.0,
+            systemWarmestC: 49.0,
+            palmRestC: 31.0,
+            fans: []
+        )
+        let fanlessMock = MockFanHardware(snapshot: fanlessSnapshot)
+        fanlessMock.isHelperInstalled = false
+        let fanlessController = FanController(hardware: fanlessMock, defaults: defaults)
+        #expect(fanlessController.hasFans == false)
+        #expect(fanlessController.effectiveDisplayStyle == .temperatureOnly)
+        #expect(fanlessController.requiresAuthorization == false)
+        #expect(fanlessController.menuBarLabel == "45°C")
+        #expect(fanlessMock.appliedManualRPMs.isEmpty)
+    }
+
     @Test("User facing strings follow clean punctuation rules")
     func copyCompliance() {
         let strings: [String] =
+            FanControlTab.allCases.map(\.title) +
+            CustomControlMode.allCases.map(\.title) +
+            MenuBarDisplayStyle.allCases.map(\.title) +
+            FixedSpeedPreset.allCases.map(\.title) +
             FanControlMode.allCases.flatMap { [$0.title, $0.summary] } +
             TemperatureSensorSource.allCases.map(\.title) +
             FanSmoothingPreset.allCases.map(\.title) +
