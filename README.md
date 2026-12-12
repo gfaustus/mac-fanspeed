@@ -28,7 +28,7 @@ Open FanSpeed from the macOS menu bar.
 
 Fanless Macs run in temperature only mode.
 
-Verified on a 2020 MacBook Pro with M1 Pro.
+Verified on 2020 M1 Macbook pro.
 
 Use at your own risk. FanSpeed changes low level thermal hardware behavior.
 
