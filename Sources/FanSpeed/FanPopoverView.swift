@@ -8,9 +8,20 @@ enum ThermalBand {
     case hot
 }
 
+enum HUDStyle {
+    static let accent = Color(red: 0.42, green: 0.56, blue: 0.72)
+    static let surface = Color.primary.opacity(0.045)
+    static let elevatedSurface = Color.primary.opacity(0.07)
+    static let activeFill = Color.primary.opacity(0.14)
+    static let hairline = Color.primary.opacity(0.09)
+    static let activeBorder = Color.primary.opacity(0.24)
+    static let track = Color.primary.opacity(0.09)
+}
+
 enum ThermalPalette {
     static let warmThresholdC: Double = 55.0
     static let hotThresholdC: Double = 75.0
+    static let hotIndicator = Color(red: 0.85, green: 0.48, blue: 0.38)
 
     static func band(forTemperatureC temperatureC: Double) -> ThermalBand {
         if temperatureC < warmThresholdC {
@@ -24,12 +35,10 @@ enum ThermalPalette {
 
     static func color(forTemperatureC temperatureC: Double) -> Color {
         switch band(forTemperatureC: temperatureC) {
-        case .cool:
-            Color(red: 0.20, green: 0.68, blue: 0.95)
-        case .warm:
-            Color(red: 1.00, green: 0.62, blue: 0.18)
+        case .cool, .warm:
+            HUDStyle.accent
         case .hot:
-            Color(red: 1.00, green: 0.36, blue: 0.32)
+            hotIndicator
         }
     }
 }
@@ -42,12 +51,43 @@ private struct HUDCard: ViewModifier {
             .padding(padding)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.primary.opacity(0.05))
+                    .fill(HUDStyle.surface)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1)
+                    .strokeBorder(HUDStyle.hairline, lineWidth: 0.5)
             )
+    }
+}
+
+private struct HUDCheckboxStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(configuration.isOn ? HUDStyle.accent : HUDStyle.elevatedSurface)
+                        .frame(width: 14, height: 14)
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .strokeBorder(
+                            configuration.isOn ? HUDStyle.accent.opacity(0.9) : Color.primary.opacity(0.18),
+                            lineWidth: 0.8
+                        )
+                        .frame(width: 14, height: 14)
+                    if configuration.isOn {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(Color.white)
+                    }
+                }
+                configuration.label
+                    .foregroundStyle(.primary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -116,15 +156,15 @@ public struct FanPopoverView: View {
 
     private var statusIndicatorColor: Color {
         if !controller.hasFans {
-            return .green
+            return HUDStyle.accent
         }
         if controller.requiresAuthorization {
-            return .orange
+            return ThermalPalette.hotIndicator
         }
         if controller.mode == .automatic {
             return .secondary
         }
-        return controller.isHelperInstalled ? .green : .orange
+        return controller.isHelperInstalled ? HUDStyle.accent : ThermalPalette.hotIndicator
     }
 
     private var sanitizedStatusMessage: String {
@@ -142,22 +182,24 @@ public struct FanPopoverView: View {
 
     private var headerSection: some View {
         let currentTemp = controller.currentSensorTemperatureC
-        let tempColor = ThermalPalette.color(forTemperatureC: currentTemp)
         let primaryFan = controller.snapshot.primaryFan
 
         return HStack(spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(tempColor.opacity(0.16))
+                    .fill(HUDStyle.elevatedSurface)
+                    .frame(width: 30, height: 30)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(HUDStyle.hairline, lineWidth: 0.5)
                     .frame(width: 30, height: 30)
                 Image(systemName: headerIconName)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(tempColor)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.primary.opacity(0.85))
             }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(controller.hasFans ? "FanSpeed" : "FanSpeed Thermal")
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.system(size: 13, weight: .semibold))
                 HStack(spacing: 5) {
                     Circle()
                         .fill(statusIndicatorColor)
@@ -175,39 +217,41 @@ public struct FanPopoverView: View {
                 metricPill(
                     label: "Fan Speed",
                     value: "\(Int(primaryFan.actualRPM.rounded())) RPM",
-                    tint: tempColor
+                    isHot: false
                 )
             } else {
                 metricPill(
                     label: controller.sensorSource.title,
                     value: "\(Int(currentTemp.rounded()))°C",
-                    tint: tempColor
+                    isHot: ThermalPalette.band(forTemperatureC: currentTemp) == .hot
                 )
             }
         }
     }
 
-    private func metricPill(label: String, value: String, tint: Color) -> some View {
+    private func metricPill(label: String, value: String, isHot: Bool) -> some View {
         HStack(spacing: 6) {
-            Circle()
-                .fill(tint)
-                .frame(width: 6, height: 6)
+            if isHot {
+                Circle()
+                    .fill(ThermalPalette.hotIndicator)
+                    .frame(width: 5, height: 5)
+            }
             VStack(alignment: .trailing, spacing: 1) {
                 Text(label)
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(size: 9, weight: .medium))
                     .foregroundStyle(.secondary)
                 Text(value)
-                    .font(.system(size: 13, weight: .bold, design: .rounded))
-                    .foregroundStyle(tint)
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.primary)
                     .monospacedDigit()
             }
         }
-        .padding(.horizontal, 9)
+        .padding(.horizontal, 10)
         .padding(.vertical, 5)
-        .background(tint.opacity(0.13))
+        .background(HUDStyle.elevatedSurface)
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(tint.opacity(0.32), lineWidth: 1)
+                .strokeBorder(HUDStyle.hairline, lineWidth: 0.5)
         )
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
@@ -232,7 +276,6 @@ public struct FanPopoverView: View {
             }
         }()
 
-        let fillColor = ThermalPalette.color(forTemperatureC: controller.currentSensorTemperatureC)
         let actualPercent = Int(FanCurve.percent(
             forRPM: actual,
             minimumRPM: fan.minimumRPM,
@@ -247,15 +290,15 @@ public struct FanPopoverView: View {
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(.secondary)
                         Label(trend.label, systemImage: trend.symbol)
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(.secondary)
                     }
                     HStack(alignment: .firstTextBaseline, spacing: 3) {
                         Text("\(Int(actual.rounded()))")
-                            .font(.system(size: 18, weight: .bold, design: .rounded))
+                            .font(.system(size: 17, weight: .semibold, design: .rounded))
                             .monospacedDigit()
                         Text("RPM")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -268,12 +311,12 @@ public struct FanPopoverView: View {
                         .foregroundStyle(.secondary)
                     if controller.mode == .automatic {
                         Text("System")
-                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .font(.system(size: 13, weight: .medium, design: .rounded))
                             .foregroundStyle(.secondary)
                     } else {
                         Text("\(Int(target.rounded())) RPM (\(Int(controller.computedSpeedPercent.rounded()))%)")
                             .font(.system(size: 13, weight: .semibold, design: .rounded))
-                            .foregroundStyle(fillColor)
+                            .foregroundStyle(.primary)
                             .monospacedDigit()
                     }
                 }
@@ -283,29 +326,25 @@ public struct FanPopoverView: View {
                 let width = geo.size.width
                 ZStack(alignment: .leading) {
                     Capsule()
-                        .fill(Color.primary.opacity(0.09))
-                        .frame(height: 7)
+                        .fill(HUDStyle.track)
+                        .frame(height: 6)
 
                     Capsule()
-                        .fill(fillColor)
-                        .frame(width: max(7, width * actualFraction), height: 7)
+                        .fill(HUDStyle.accent.opacity(0.85))
+                        .frame(width: max(6, width * actualFraction), height: 6)
                         .animation(.easeOut(duration: 0.35), value: actual)
 
                     if controller.mode != .automatic && target > 0 {
                         RoundedRectangle(cornerRadius: 1.5)
-                            .fill(Color.white)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 1.5)
-                                    .stroke(Color.black.opacity(0.45), lineWidth: 0.5)
-                            )
-                            .frame(width: 3, height: 13)
-                            .offset(x: min(max(width * targetFraction - 1.5, 0), max(0, width - 3)))
+                            .fill(Color.primary.opacity(0.85))
+                            .frame(width: 2.5, height: 12)
+                            .offset(x: min(max(width * targetFraction - 1.25, 0), max(0, width - 2.5)))
                             .animation(.easeInOut(duration: 0.25), value: target)
                     }
                 }
-                .frame(height: 13)
+                .frame(height: 12)
             }
-            .frame(height: 13)
+            .frame(height: 12)
 
             HStack {
                 Text("\(Int(fan.minimumRPM.rounded())) RPM")
@@ -315,7 +354,7 @@ public struct FanPopoverView: View {
                 Text("\(Int(fan.maximumRPM.rounded())) RPM")
             }
             .font(.system(size: 9, weight: .medium))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.tertiary)
             .monospacedDigit()
         }
         .hudCard(padding: 10)
@@ -373,25 +412,84 @@ public struct FanPopoverView: View {
     private var authorizationBanner: some View {
         HStack(spacing: 8) {
             Image(systemName: "lock.shield")
-                .foregroundStyle(.orange)
+                .foregroundStyle(.secondary)
             Text("Grant helper access once to apply direct SMC fan speeds.")
                 .font(.system(size: 11, weight: .medium))
             Spacer()
-            Button("Authorize") {
+            hudChipButton(title: "Authorize", isActive: true) {
                 controller.authorizeAndApply()
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
+            .frame(width: 76)
         }
-        .padding(9)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.orange.opacity(0.13))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.orange.opacity(0.32), lineWidth: 1)
-        )
+        .hudCard(padding: 9)
+    }
+
+    private func hudChipButton(title: String, isActive: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: isActive ? .semibold : .medium))
+                .foregroundStyle(isActive ? .primary : .secondary)
+                .padding(.vertical, 4)
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isActive ? HUDStyle.activeFill : HUDStyle.surface)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(isActive ? HUDStyle.activeBorder : HUDStyle.hairline, lineWidth: 0.5)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func hudMenuPicker<Option: Hashable>(
+        title: String,
+        selection: Option,
+        options: [Option],
+        optionTitle: @escaping (Option) -> String,
+        onSelect: @escaping (Option) -> Void
+    ) -> some View {
+        Menu {
+            ForEach(options, id: \.self) { option in
+                Button {
+                    onSelect(option)
+                } label: {
+                    if option == selection {
+                        Label(optionTitle(option), systemImage: "checkmark")
+                    } else {
+                        Text(optionTitle(option))
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(optionTitle(selection))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(HUDStyle.elevatedSurface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(HUDStyle.hairline, lineWidth: 0.5)
+            )
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .accessibilityLabel(title)
     }
 
     private var automaticModeSection: some View {
@@ -437,7 +535,7 @@ public struct FanPopoverView: View {
                     Spacer()
                     Text("\(Int(cpuAvg.rounded()))°C")
                         .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .foregroundStyle(ThermalPalette.color(forTemperatureC: cpuAvg))
+                        .foregroundStyle(.primary)
                         .monospacedDigit()
                 }
                 .frame(maxWidth: .infinity)
@@ -452,7 +550,7 @@ public struct FanPopoverView: View {
                     Spacer()
                     Text("\(Int(palmTemp.rounded()))°C")
                         .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .foregroundStyle(ThermalPalette.color(forTemperatureC: palmTemp))
+                        .foregroundStyle(.primary)
                         .monospacedDigit()
                 }
                 .frame(maxWidth: .infinity)
@@ -464,7 +562,7 @@ public struct FanPopoverView: View {
     private func sensorCard(source: TemperatureSensorSource, temperatureC: Double) -> some View {
         let isSelected = (controller.sensorSource == source)
         let fraction = CGFloat(min(max((temperatureC - 30.0) / 70.0, 0.0), 1.0))
-        let tint = ThermalPalette.color(forTemperatureC: temperatureC)
+        let isHot = ThermalPalette.band(forTemperatureC: temperatureC) == .hot
 
         return Button {
             DispatchQueue.main.async {
@@ -478,24 +576,28 @@ public struct FanPopoverView: View {
                         .foregroundStyle(isSelected ? .primary : .secondary)
                         .lineLimit(1)
                     Spacer(minLength: 2)
-                    if isSelected {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(Color.accentColor)
+                    if isHot {
+                        Circle()
+                            .fill(ThermalPalette.hotIndicator)
+                            .frame(width: 5, height: 5)
+                    } else if isSelected {
+                        Circle()
+                            .fill(HUDStyle.accent)
+                            .frame(width: 5, height: 5)
                     }
                 }
 
                 Text("\(Int(temperatureC.rounded()))°C")
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
-                    .foregroundStyle(tint)
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.primary)
                     .monospacedDigit()
 
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule()
-                            .fill(Color.primary.opacity(0.08))
+                            .fill(HUDStyle.track)
                         Capsule()
-                            .fill(tint)
+                            .fill(isSelected ? HUDStyle.accent.opacity(0.85) : Color.secondary.opacity(0.45))
                             .frame(width: max(4, geo.size.width * fraction))
                     }
                 }
@@ -506,11 +608,11 @@ public struct FanPopoverView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isSelected ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.05))
+                    .fill(isSelected ? HUDStyle.activeFill : HUDStyle.elevatedSurface)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(isSelected ? Color.accentColor.opacity(0.55) : Color.clear, lineWidth: 1)
+                    .strokeBorder(isSelected ? HUDStyle.activeBorder : HUDStyle.hairline, lineWidth: 0.5)
             )
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
@@ -538,11 +640,10 @@ public struct FanPopoverView: View {
                         commitManualText()
                     }
 
-                Button("Apply") {
+                hudChipButton(title: "Apply", isActive: true) {
                     commitManualText()
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .frame(width: 58)
 
                 Spacer()
 
@@ -602,7 +703,6 @@ public struct FanPopoverView: View {
         .help(helpText)
     }
 
-    @ViewBuilder
     private func manualPresetButton(preset: FixedSpeedPreset, fan: FanReading) -> some View {
         let presetRPM = FanCurve.rpm(
             forPercent: preset.percent,
@@ -611,22 +711,9 @@ public struct FanPopoverView: View {
         )
         let isActive = abs(controller.manualRPM - presetRPM) <= 50.0
 
-        if isActive {
-            Button(preset.title) {
-                controller.setManualPercent(preset.percent)
-                controller.commitManualRPMFromUI()
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-            .frame(maxWidth: .infinity)
-        } else {
-            Button(preset.title) {
-                controller.setManualPercent(preset.percent)
-                controller.commitManualRPMFromUI()
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .frame(maxWidth: .infinity)
+        return hudChipButton(title: preset.title, isActive: isActive) {
+            controller.setManualPercent(preset.percent)
+            controller.commitManualRPMFromUI()
         }
     }
 
@@ -636,42 +723,30 @@ public struct FanPopoverView: View {
 
         return VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
-                Picker(
-                    "Sensor",
-                    selection: Binding(
-                        get: { controller.sensorSource },
-                        set: { newSource in
-                            DispatchQueue.main.async {
-                                controller.sensorSource = newSource
-                            }
+                hudMenuPicker(
+                    title: "Sensor",
+                    selection: controller.sensorSource,
+                    options: TemperatureSensorSource.allCases,
+                    optionTitle: \.title,
+                    onSelect: { newSource in
+                        DispatchQueue.main.async {
+                            controller.sensorSource = newSource
                         }
-                    )
-                ) {
-                    ForEach(TemperatureSensorSource.allCases, id: \.self) { source in
-                        Text(source.title).tag(source)
                     }
-                }
-                .labelsHidden()
-                .controlSize(.small)
+                )
                 .frame(maxWidth: .infinity)
 
-                Picker(
-                    "Smoothing",
-                    selection: Binding(
-                        get: { controller.smoothingPreset },
-                        set: { newPreset in
-                            DispatchQueue.main.async {
-                                controller.smoothingPreset = newPreset
-                            }
+                hudMenuPicker(
+                    title: "Smoothing",
+                    selection: controller.smoothingPreset,
+                    options: FanSmoothingPreset.allCases,
+                    optionTitle: \.title,
+                    onSelect: { newPreset in
+                        DispatchQueue.main.async {
+                            controller.smoothingPreset = newPreset
                         }
-                    )
-                ) {
-                    ForEach(FanSmoothingPreset.allCases, id: \.self) { preset in
-                        Text(preset.title).tag(preset)
                     }
-                }
-                .labelsHidden()
-                .controlSize(.small)
+                )
                 .frame(maxWidth: .infinity)
             }
 
@@ -708,24 +783,10 @@ public struct FanPopoverView: View {
         .hudCard(padding: 10)
     }
 
-    @ViewBuilder
     private func curvePresetButton(preset: CurvePreset, isActive: Bool) -> some View {
-        if isActive {
-            Button(preset.title) {
-                controller.applyPreset(preset)
-                selectedPointID = controller.curve.points.first?.id
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.mini)
-            .frame(maxWidth: .infinity)
-        } else {
-            Button(preset.title) {
-                controller.applyPreset(preset)
-                selectedPointID = controller.curve.points.first?.id
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.mini)
-            .frame(maxWidth: .infinity)
+        hudChipButton(title: preset.title, isActive: isActive) {
+            controller.applyPreset(preset)
+            selectedPointID = controller.curve.points.first?.id
         }
     }
 
@@ -846,7 +907,7 @@ public struct FanPopoverView: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 8) {
                 Toggle(controller.hasFans ? "Menu Bar" : "Show Temp in Menu Bar", isOn: $controller.showMenuBarText)
-                    .toggleStyle(.checkbox)
+                    .toggleStyle(HUDCheckboxStyle())
                     .font(.system(size: 11))
 
                 Spacer(minLength: 4)
@@ -873,24 +934,18 @@ public struct FanPopoverView: View {
                     .frame(width: 132)
 
                     if controller.displayStyle != .fanSpeedOnly && controller.mode == .manual {
-                        Picker(
-                            "Sensor",
-                            selection: Binding(
-                                get: { controller.sensorSource },
-                                set: { source in
-                                    DispatchQueue.main.async {
-                                        controller.sensorSource = source
-                                    }
+                        hudMenuPicker(
+                            title: "Sensor",
+                            selection: controller.sensorSource,
+                            options: TemperatureSensorSource.allCases,
+                            optionTitle: \.title,
+                            onSelect: { source in
+                                DispatchQueue.main.async {
+                                    controller.sensorSource = source
                                 }
-                            )
-                        ) {
-                            ForEach(TemperatureSensorSource.allCases, id: \.self) { source in
-                                Text(source.title).tag(source)
                             }
-                        }
-                        .labelsHidden()
-                        .controlSize(.mini)
-                        .frame(width: 96)
+                        )
+                        .frame(width: 92)
                     }
                 }
             }
@@ -902,13 +957,13 @@ public struct FanPopoverView: View {
                         updateLaunchAtLogin(newValue)
                     }
                 ))
-                .toggleStyle(.checkbox)
+                .toggleStyle(HUDCheckboxStyle())
                 .font(.system(size: 11))
 
                 if controller.hasFans {
                     Spacer(minLength: 8)
                     Toggle("Restore on Quit", isOn: $controller.restoreAutomaticOnQuit)
-                        .toggleStyle(.checkbox)
+                        .toggleStyle(HUDCheckboxStyle())
                         .font(.system(size: 11))
                         .lineLimit(1)
                 }
@@ -1095,8 +1150,8 @@ public struct CurveGraphCanvas: View {
             gapBar.addLine(to: CGPoint(x: max(rawX, smoothX), y: plot.minY + 4))
             context.stroke(
                 gapBar,
-                with: .color(ThermalPalette.color(forTemperatureC: rawTemperatureC).opacity(0.45)),
-                style: StrokeStyle(lineWidth: 3.0, lineCap: .round)
+                with: .color(Color.primary.opacity(0.24)),
+                style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
             )
         }
     }
@@ -1119,30 +1174,21 @@ public struct CurveGraphCanvas: View {
         areaPath.addLine(to: CGPoint(x: plot.minX, y: plot.maxY))
         areaPath.closeSubpath()
 
-        let coolColor = ThermalPalette.color(forTemperatureC: 40)
-        let warmColor = ThermalPalette.color(forTemperatureC: 65)
-        let hotColor = ThermalPalette.color(forTemperatureC: 85)
-
         context.fill(
             areaPath,
             with: .linearGradient(
                 Gradient(colors: [
-                    coolColor.opacity(0.22),
-                    warmColor.opacity(0.24),
-                    hotColor.opacity(0.28)
+                    HUDStyle.accent.opacity(0.22),
+                    HUDStyle.accent.opacity(0.03)
                 ]),
-                startPoint: CGPoint(x: plot.minX, y: plot.midY),
-                endPoint: CGPoint(x: plot.maxX, y: plot.midY)
+                startPoint: CGPoint(x: plot.midX, y: plot.minY),
+                endPoint: CGPoint(x: plot.midX, y: plot.maxY)
             )
         )
         context.stroke(
             linePath,
-            with: .linearGradient(
-                Gradient(colors: [coolColor, warmColor, hotColor]),
-                startPoint: CGPoint(x: plot.minX, y: plot.midY),
-                endPoint: CGPoint(x: plot.maxX, y: plot.midY)
-            ),
-            style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round)
+            with: .color(HUDStyle.accent.opacity(0.95)),
+            style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round)
         )
     }
 
@@ -1156,36 +1202,33 @@ public struct CurveGraphCanvas: View {
         guideLine.addLine(to: CGPoint(x: markerPos.x, y: plot.maxY))
         context.stroke(
             guideLine,
-            with: .color(markerColor.opacity(0.55)),
-            style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])
+            with: .color(Color.primary.opacity(0.28)),
+            style: StrokeStyle(lineWidth: 1.0, dash: [4, 3])
         )
 
-        let outerHalo = CGRect(x: markerPos.x - 9, y: markerPos.y - 9, width: 18, height: 18)
-        context.fill(Path(ellipseIn: outerHalo), with: .color(markerColor.opacity(0.16)))
-
-        let innerHalo = CGRect(x: markerPos.x - 6, y: markerPos.y - 6, width: 12, height: 12)
-        context.fill(Path(ellipseIn: innerHalo), with: .color(markerColor.opacity(0.28)))
+        let outerHalo = CGRect(x: markerPos.x - 8, y: markerPos.y - 8, width: 16, height: 16)
+        context.fill(Path(ellipseIn: outerHalo), with: .color(markerColor.opacity(0.18)))
 
         let dotRect = CGRect(x: markerPos.x - 4, y: markerPos.y - 4, width: 8, height: 8)
         context.fill(Path(ellipseIn: dotRect), with: .color(markerColor))
-        context.stroke(Path(ellipseIn: dotRect), with: .color(.white), lineWidth: 1.5)
+        context.stroke(Path(ellipseIn: dotRect), with: .color(.white), lineWidth: 1.4)
     }
 
     private func drawControlNodes(context: inout GraphicsContext, geometry: CurveGraphGeometry) {
         for point in curve.points {
             let pos = geometry.position(for: point)
             let isSelected = (point.id == selectedPointID)
-            let radius: CGFloat = isSelected ? 6.0 : 4.8
+            let radius: CGFloat = isSelected ? 5.6 : 4.4
             let nodeRect = CGRect(x: pos.x - radius, y: pos.y - radius, width: radius * 2, height: radius * 2)
 
             if isSelected {
-                let haloRect = nodeRect.insetBy(dx: -3.5, dy: -3.5)
-                context.fill(Path(ellipseIn: haloRect), with: .color(Color.accentColor.opacity(0.25)))
-                context.fill(Path(ellipseIn: nodeRect), with: .color(Color.accentColor))
-                context.stroke(Path(ellipseIn: nodeRect), with: .color(.white), lineWidth: 2.0)
+                let haloRect = nodeRect.insetBy(dx: -3.0, dy: -3.0)
+                context.fill(Path(ellipseIn: haloRect), with: .color(HUDStyle.accent.opacity(0.24)))
+                context.fill(Path(ellipseIn: nodeRect), with: .color(HUDStyle.accent))
+                context.stroke(Path(ellipseIn: nodeRect), with: .color(.white), lineWidth: 1.6)
             } else {
-                context.fill(Path(ellipseIn: nodeRect), with: .color(.white))
-                context.stroke(Path(ellipseIn: nodeRect), with: .color(Color.primary.opacity(0.65)), lineWidth: 1.8)
+                context.fill(Path(ellipseIn: nodeRect), with: .color(.white.opacity(0.92)))
+                context.stroke(Path(ellipseIn: nodeRect), with: .color(Color.primary.opacity(0.45)), lineWidth: 1.3)
             }
         }
     }
