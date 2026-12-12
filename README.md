@@ -1,28 +1,42 @@
 # FanSpeed
 
-FanSpeed is a native macOS menu bar application for monitoring thermal sensors and controlling MacBook fan speed through AppleSMC.
+FanSpeed is a macOS menu bar app for monitoring temperatures and controlling Mac fan speeds.
 
-## Capabilities
+![FanSpeed temperature graph](docs/fanspeed-screenshot.png)
 
-1. **Automatic Mode**: Delegates thermal fan management to macOS and displays live CPU, GPU, and system temperatures alongside current fan RPM.
-2. **Manual Mode**: Locks fan speed to a fixed RPM target using direct numeric entry, a continuous RPM slider, or quick percentage presets (`Min`, `25%`, `50%`, `75%`, `Max`).
-3. **Temp Graph Mode**: Adjusts fan speed dynamically along a customizable temperature versus speed graph with draggable nodes, live operating point crosshair, sensor source selection (`CPU Peak`, `CPU Average`, `GPU Peak`, `System Warmest`), thermal and RPM smoothing presets (`Fast`, `Smooth`, `Ultra Smooth`), and one click curve presets (`Quiet`, `Balanced`, `Cooling`, `Max Cooling`).
-4. **Menu Bar Telemetry**: Shows live temperature and fan RPM directly in the macOS menu bar status item.
-5. **Privileged Helper Setup**: Installs a standalone root daemon at `/Library/PrivilegedHelperTools/local.fanspeed.helper` managed by `/Library/LaunchDaemons/local.fanspeed.helper.plist` after a single macOS administrator prompt so ongoing curve and manual adjustments apply immediately over `/var/run/fanspeed.sock`.
+## Install
 
-## Build and Test
+Download `dist/FanSpeed-1.0.0.dmg`, open it, and drag `FanSpeed.app` into Applications.
 
-Run the test suite and build the signed application bundle from `/Users/nathan/src/fanspeed`:
+You can also install a local build:
 
 ```sh
-make test
-make app
-```
-
-To package a disk image or install directly into `/Applications`:
-
-```sh
-make dmg
 make install
-open "/Applications/FanSpeed.app"
+open /Applications/FanSpeed.app
 ```
+
+The app asks for administrator approval once to install its privileged fan control helper.
+
+## Use
+
+Open FanSpeed from the macOS menu bar.
+
+1. Choose Auto for automatic fan control.
+2. Choose Custom for a temperature graph or fixed RPM target.
+3. Select a temperature source and smoothing level.
+4. Customize the menu bar to show temperature, fan speed, or both.
+
+Fanless Macs run in temperature only mode.
+
+## Develop
+
+```sh
+swift build
+swift test
+make app
+make dmg
+```
+
+## Contribute
+
+Create a feature branch, make a focused change, run `swift test`, and open a pull request.
