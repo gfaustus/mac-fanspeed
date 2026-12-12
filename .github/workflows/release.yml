@@ -1,0 +1,96 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: macos-13
+          - arch: arm64
+            runner: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build binaries
+        run: swift build -c release --arch "${{ matrix.arch }}"
+
+      - name: Find binaries
+        run: |
+          FANSPEED=$(find .build -type f -name FanSpeed -perm -111 | grep -v '/FanSpeedTests/' | head -n 1)
+          HELPER=$(find .build -type f -name fanspeed_helper -perm -111 | head -n 1)
+          test -n "$FANSPEED"
+          test -n "$HELPER"
+          mkdir -p release-native/${{ matrix.arch }}
+          cp "$FANSPEED" release-native/${{ matrix.arch }}/FanSpeed
+          cp "$HELPER" release-native/${{ matrix.arch }}/fanspeed_helper
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.arch }}
+          path: release-native/${{ matrix.arch }}
+
+  release:
+    name: Package and publish
+    needs: build
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-native
+          merge-multiple: false
+
+      - name: Assemble universal application
+        run: |
+          mkdir -p dist/FanSpeed.app/Contents/MacOS
+          mkdir -p dist/FanSpeed.app/Contents/Resources
+          lipo -create \
+            release-native/x86_64/FanSpeed \
+            release-native/arm64/FanSpeed \
+            -output dist/FanSpeed.app/Contents/MacOS/FanSpeed
+          lipo -create \
+            release-native/x86_64/fanspeed_helper \
+            release-native/arm64/fanspeed_helper \
+            -output dist/FanSpeed.app/Contents/Resources/fanspeed_helper
+          cp Resources/Info.plist dist/FanSpeed.app/Contents/Info.plist
+          chmod 755 dist/FanSpeed.app/Contents/MacOS/FanSpeed dist/FanSpeed.app/Contents/Resources/fanspeed_helper
+          codesign --force --sign "-" dist/FanSpeed.app/Contents/Resources/fanspeed_helper
+          codesign --force --sign "-" dist/FanSpeed.app
+
+      - name: Package DMG
+        run: |
+          mkdir -p dist/.dmg-staging
+          cp -R dist/FanSpeed.app dist/.dmg-staging/FanSpeed.app
+          ln -s /Applications dist/.dmg-staging/Applications
+          hdiutil create \
+            -volname "FanSpeed" \
+            -srcfolder dist/.dmg-staging \
+            -ov \
+            -format UDZO \
+            "dist/FanSpeed-${GITHUB_REF_NAME#v}.dmg"
+          rm -rf dist/.dmg-staging
+          lipo -archs dist/FanSpeed.app/Contents/MacOS/FanSpeed
+          lipo -archs dist/FanSpeed.app/Contents/Resources/fanspeed_helper
+          shasum -a 256 "dist/FanSpeed-${GITHUB_REF_NAME#v}.dmg"
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "dist/FanSpeed-${GITHUB_REF_NAME#v}.dmg" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "FanSpeed ${GITHUB_REF_NAME#v}" \
+            --notes "Universal macOS release for Apple Silicon and Intel Macs."
