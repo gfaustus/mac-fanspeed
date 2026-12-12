@@ -55,6 +55,7 @@ public final class FanController: ObservableObject {
     private let defaults: UserDefaults
     private var timer: Timer?
     private var lastAppliedRPM: Double?
+    private var wasHardwareForced: Bool = false
     private let hysteresisRPM: Double = 35.0
 
     private enum Keys {
@@ -92,6 +93,7 @@ public final class FanController: ObservableObject {
             ]
         )
         self.snapshot = initialSnapshot
+        self.wasHardwareForced = initialSnapshot.primaryFan.isForcedMode
 
         if let rawMode = defaults.string(forKey: Keys.mode),
            let savedMode = FanControlMode(rawValue: rawMode) {
@@ -141,6 +143,8 @@ public final class FanController: ObservableObject {
         } else {
             self.showMenuBarText = true
         }
+
+        refresh()
     }
 
     public var currentSensorTemperatureC: Double {
@@ -198,15 +202,52 @@ public final class FanController: ObservableObject {
 
     public func refresh() {
         do {
-            snapshot = try hardware.readSnapshot()
+            let newSnapshot = try hardware.readSnapshot()
+            if wasHardwareForced && !newSnapshot.primaryFan.isForcedMode && mode != .automatic {
+                lastAppliedRPM = nil
+            }
+            wasHardwareForced = newSnapshot.primaryFan.isForcedMode
+            snapshot = newSnapshot
             isHelperInstalled = hardware.isHelperInstalled
-            if mode == .curve {
-                applyCurrentControlState(force: false)
+
+            switch mode {
+            case .automatic:
+                if newSnapshot.primaryFan.isForcedMode && !(requiresAuthorization && !isHelperInstalled) {
+                    applyCurrentControlState(force: true)
+                }
+            case .manual:
+                if lastAppliedRPM == nil && !(requiresAuthorization && !isHelperInstalled) {
+                    applyCurrentControlState(force: true)
+                }
+            case .curve:
+                if !(requiresAuthorization && !isHelperInstalled) {
+                    applyCurrentControlState(force: lastAppliedRPM == nil)
+                }
             }
             onStatusBarChange?()
         } catch {
             statusMessage = error.localizedDescription
             onStatusBarChange?()
+        }
+    }
+
+    public func userSelectedMode(_ newMode: FanControlMode) {
+        if mode != newMode {
+            mode = newMode
+        } else {
+            applyCurrentControlState(force: true)
+        }
+        if newMode != .automatic && (requiresAuthorization || !isHelperInstalled) {
+            authorizeAndApply()
+        }
+    }
+
+    public func commitManualRPMFromUI() {
+        applyCurrentControlState(force: true)
+        if requiresAuthorization || !isHelperInstalled {
+            authorizeAndApply()
+        } else {
+            refresh()
         }
     }
 
@@ -283,17 +324,27 @@ public final class FanController: ObservableObject {
                 statusMessage = "Automatic system control"
             case .manual:
                 try hardware.applyManualSpeed(rpm: target)
+                isHelperInstalled = hardware.isHelperInstalled
                 requiresAuthorization = false
                 lastAppliedRPM = target
-                statusMessage = "Manual \(Int(target)) RPM"
+                if let updated = try? hardware.readSnapshot() {
+                    snapshot = updated
+                    wasHardwareForced = updated.primaryFan.isForcedMode
+                }
+                statusMessage = "Manual target \(Int(target)) RPM active"
             case .curve:
                 if !force, let previous = lastAppliedRPM, abs(previous - target) < hysteresisRPM {
                     return
                 }
                 try hardware.applyManualSpeed(rpm: target)
+                isHelperInstalled = hardware.isHelperInstalled
                 requiresAuthorization = false
                 lastAppliedRPM = target
-                statusMessage = "Graph target \(Int(target)) RPM"
+                if let updated = try? hardware.readSnapshot() {
+                    snapshot = updated
+                    wasHardwareForced = updated.primaryFan.isForcedMode
+                }
+                statusMessage = "Graph target \(Int(target)) RPM active"
             }
             onStatusBarChange?()
         } catch SMCError.privilegeRequired {

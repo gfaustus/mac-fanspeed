@@ -22,8 +22,10 @@ swift build -c release
 rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 cp "$BUILD_DIR/FanSpeed" "$APP_DIR/Contents/MacOS/FanSpeed"
+cp "$BUILD_DIR/fanspeed_helper" "$APP_DIR/Contents/Resources/fanspeed_helper"
 cp "$ROOT/Resources/Info.plist" "$APP_DIR/Contents/Info.plist"
-chmod 755 "$APP_DIR/Contents/MacOS/FanSpeed"
+chmod 755 "$APP_DIR/Contents/MacOS/FanSpeed" "$APP_DIR/Contents/Resources/fanspeed_helper"
 
-codesign --force --deep --options runtime --timestamp=none --sign "$SIGNING_IDENTITY" "$APP_DIR"
+codesign --force --options runtime --timestamp=none --identifier "local.fanspeed.helper" --sign "$SIGNING_IDENTITY" "$APP_DIR/Contents/Resources/fanspeed_helper"
+codesign --force --options runtime --timestamp=none --sign "$SIGNING_IDENTITY" "$APP_DIR"
 echo "Built $APP_DIR"

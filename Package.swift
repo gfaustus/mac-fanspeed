@@ -8,11 +8,18 @@ let package = Package(
         .macOS(.v13)
     ],
     products: [
-        .executable(name: "FanSpeed", targets: ["FanSpeed"])
+        .executable(name: "FanSpeed", targets: ["FanSpeed"]),
+        .executable(name: "fanspeed_helper", targets: ["FanSpeedHelper"])
     ],
     targets: [
         .executableTarget(
             name: "FanSpeed",
+            swiftSettings: [
+                .swiftLanguageMode(.v5)
+            ]
+        ),
+        .executableTarget(
+            name: "FanSpeedHelper",
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ]

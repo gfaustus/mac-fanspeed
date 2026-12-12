@@ -32,6 +32,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         updateStatusButton()
         controller.startMonitoring()
+
+        if !controller.isHelperInstalled &&
+            (controller.mode != .automatic || FileManager.default.fileExists(atPath: SMCClient.legacyHelperPath)) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                self?.controller.authorizeAndApply()
+            }
+        }
     }
 
     public func applicationWillTerminate(_ notification: Notification) {

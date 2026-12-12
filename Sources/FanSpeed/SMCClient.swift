@@ -40,8 +40,12 @@ public enum SMCError: LocalizedError, Equatable {
 }
 
 public final class SMCClient: FanHardwareControlling, @unchecked Sendable {
-    public static let helperDirectory = "/Library/Application Support/FanSpeed"
-    public static let helperPath = "/Library/Application Support/FanSpeed/fanspeed_helper"
+    public static let socketPath = "/var/run/fanspeed.sock"
+    public static let helperDirectory = "/Library/PrivilegedHelperTools"
+    public static let helperPath = "/Library/PrivilegedHelperTools/local.fanspeed.helper"
+    public static let legacyHelperPath = "/Library/Application Support/FanSpeed/fanspeed_helper"
+    public static let launchDaemonPlistPath = "/Library/LaunchDaemons/local.fanspeed.helper.plist"
+    public static let launchDaemonLabel = "local.fanspeed.helper"
 
     private struct SMCKeyData {
         struct Version {
@@ -118,14 +122,10 @@ public final class SMCClient: FanHardwareControlling, @unchecked Sendable {
     public init() {}
 
     public var isHelperInstalled: Bool {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: Self.helperPath),
-              let ownerID = attrs[.ownerAccountID] as? NSNumber,
-              let permissions = attrs[.posixPermissions] as? NSNumber else {
-            return false
+        if let reply = Self.sendSocketCommand("PING"), reply.hasPrefix("OK") {
+            return true
         }
-        let isRootOwned = ownerID.intValue == 0
-        let hasSetuidBit = (permissions.intValue & 0o4000) != 0
-        return isRootOwned && hasSetuidBit && FileManager.default.isExecutableFile(atPath: Self.helperPath)
+        return geteuid() == 0
     }
 
     public func readSnapshot() throws -> ThermalSnapshot {
@@ -188,34 +188,27 @@ public final class SMCClient: FanHardwareControlling, @unchecked Sendable {
     }
 
     public func applyAutomaticMode() throws {
-        do {
-            try writeFanModeDirect(manual: false, rpm: nil)
-        } catch SMCError.privilegeRequired {
-            if isHelperInstalled {
-                try runHelper(arguments: ["apply_auto"])
-            } else {
-                throw SMCError.privilegeRequired
+        if let reply = Self.sendSocketCommand("AUTO") {
+            if reply.hasPrefix("OK") {
+                return
             }
+            throw SMCError.helperExecutionFailed(reply.trimmingCharacters(in: .whitespacesAndNewlines))
         }
+        try writeFanModeDirect(manual: false, rpm: nil)
     }
 
     public func applyManualSpeed(rpm: Double) throws {
-        do {
-            try writeFanModeDirect(manual: true, rpm: rpm)
-        } catch SMCError.privilegeRequired {
-            if isHelperInstalled {
-                try runHelper(arguments: ["apply_manual", String(Int(rpm.rounded()))])
-            } else {
-                throw SMCError.privilegeRequired
+        let targetInt = Int(rpm.rounded())
+        if let reply = Self.sendSocketCommand("MANUAL \(targetInt)") {
+            if reply.hasPrefix("OK") {
+                return
             }
+            throw SMCError.helperExecutionFailed(reply.trimmingCharacters(in: .whitespacesAndNewlines))
         }
+        try writeFanModeDirect(manual: true, rpm: rpm)
     }
 
     public func writeFanModeDirect(manual: Bool, rpm: Double?) throws {
-        if geteuid() != 0 {
-            _ = setuid(0)
-            _ = seteuid(0)
-        }
         let connection = try openConnection()
         defer { IOServiceClose(connection) }
 
@@ -236,42 +229,147 @@ public final class SMCClient: FanHardwareControlling, @unchecked Sendable {
     }
 
     public func installHelperAndApply(mode: FanControlMode, rpm: Double) throws {
-        guard let executablePath = Bundle.main.executablePath ?? CommandLine.arguments.first else {
-            throw SMCError.helperExecutionFailed("Unable to locate FanSpeed executable path.")
+        guard let helperSourcePath = Self.locateBundledHelperBinary() else {
+            throw SMCError.helperExecutionFailed("Unable to locate bundled fanspeed_helper binary.")
         }
 
-        let resolvedExecutable = URL(fileURLWithPath: executablePath).standardizedFileURL.path
-        let applyCommand: String
+        let tempPlistPath = "/tmp/local.fanspeed.helper.plist"
+        let plistContents = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+            <key>Label</key>
+            <string>\(Self.launchDaemonLabel)</string>
+            <key>ProgramArguments</key>
+            <array>
+                <string>\(Self.helperPath)</string>
+                <string>daemon</string>
+            </array>
+            <key>RunAtLoad</key>
+            <true/>
+            <key>KeepAlive</key>
+            <true/>
+        </dict>
+        </plist>
+        """
+        try plistContents.write(toFile: tempPlistPath, atomically: true, encoding: .utf8)
+
+        let initialApplyCommand: String
         switch mode {
         case .automatic:
-            applyCommand = "'/Library/Application Support/FanSpeed/fanspeed_helper' apply_auto"
+            initialApplyCommand = "'\(Self.helperPath)' apply_auto"
         case .manual, .curve:
-            applyCommand = "'/Library/Application Support/FanSpeed/fanspeed_helper' apply_manual \(Int(rpm.rounded()))"
+            initialApplyCommand = "'\(Self.helperPath)' apply_manual \(Int(rpm.rounded()))"
         }
 
         let shellCommand = [
-            "/bin/mkdir -p '/Library/Application Support/FanSpeed'",
-            "/bin/cp '\(resolvedExecutable)' '/Library/Application Support/FanSpeed/fanspeed_helper'",
-            "/usr/sbin/chown root:wheel '/Library/Application Support/FanSpeed/fanspeed_helper'",
-            "/bin/chmod 4755 '/Library/Application Support/FanSpeed/fanspeed_helper'",
-            applyCommand
+            "/bin/mkdir -p '\(Self.helperDirectory)'",
+            "/bin/rm -f '\(Self.legacyHelperPath)' '\(Self.helperPath)' '/var/run/fanspeed.sock'",
+            "/bin/cp '\(helperSourcePath)' '\(Self.helperPath)'",
+            "/usr/sbin/chown root:wheel '\(Self.helperPath)'",
+            "/bin/chmod 0755 '\(Self.helperPath)'",
+            "/bin/cp '\(tempPlistPath)' '\(Self.launchDaemonPlistPath)'",
+            "/usr/sbin/chown root:wheel '\(Self.launchDaemonPlistPath)'",
+            "/bin/chmod 0644 '\(Self.launchDaemonPlistPath)'",
+            "/bin/launchctl bootout system/\(Self.launchDaemonLabel) >/dev/null 2>&1 || true",
+            "/bin/launchctl enable system/\(Self.launchDaemonLabel) >/dev/null 2>&1 || true",
+            "/bin/launchctl bootstrap system '\(Self.launchDaemonPlistPath)'",
+            initialApplyCommand
         ].joined(separator: " && ")
 
         let appleScript = "do shell script \"\(shellCommand)\" with administrator privileges"
         let result = Self.runProcess("/usr/bin/osascript", arguments: ["-e", appleScript])
         if result.status != 0 {
             if result.output.contains("128") {
-                return
+                throw SMCError.privilegeRequired
             }
             throw SMCError.helperExecutionFailed(result.output.trimmingCharacters(in: .whitespacesAndNewlines))
         }
+
+        for _ in 0..<25 {
+            if isHelperInstalled {
+                break
+            }
+            usleep(100_000)
+        }
+
+        switch mode {
+        case .automatic:
+            try applyAutomaticMode()
+        case .manual, .curve:
+            try applyManualSpeed(rpm: rpm)
+        }
     }
 
-    private func runHelper(arguments: [String]) throws {
-        let result = Self.runProcess(Self.helperPath, arguments: arguments)
-        guard result.status == 0 else {
-            throw SMCError.helperExecutionFailed(result.output.trimmingCharacters(in: .whitespacesAndNewlines))
+    public static func locateBundledHelperBinary() -> String? {
+        let fm = FileManager.default
+        if let resourcePath = Bundle.main.resourcePath {
+            let candidate = (resourcePath as NSString).appendingPathComponent("fanspeed_helper")
+            if fm.isExecutableFile(atPath: candidate) {
+                return URL(fileURLWithPath: candidate).standardizedFileURL.path
+            }
         }
+        if let execPath = Bundle.main.executablePath ?? CommandLine.arguments.first {
+            let execURL = URL(fileURLWithPath: execPath).standardizedFileURL
+            let binDir = execURL.deletingLastPathComponent()
+            let adjacent = binDir.appendingPathComponent("fanspeed_helper").path
+            if fm.isExecutableFile(atPath: adjacent) {
+                return adjacent
+            }
+            let resourcesSibling = binDir
+                .deletingLastPathComponent()
+                .appendingPathComponent("Resources")
+                .appendingPathComponent("fanspeed_helper")
+                .path
+            if fm.isExecutableFile(atPath: resourcesSibling) {
+                return resourcesSibling
+            }
+        }
+        return nil
+    }
+
+    public static func sendSocketCommand(_ command: String) -> String? {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+
+        var timeout = timeval(tv_sec: 1, tv_usec: 0)
+        _ = withUnsafePointer(to: &timeout) { ptr in
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, ptr, socklen_t(MemoryLayout<timeval>.size))
+        }
+        _ = withUnsafePointer(to: &timeout) { ptr in
+            setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, ptr, socklen_t(MemoryLayout<timeval>.size))
+        }
+
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let maxPathLen = MemoryLayout.size(ofValue: addr.sun_path)
+        _ = socketPath.withCString { cStr in
+            withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
+                ptr.withMemoryRebound(to: CChar.self, capacity: maxPathLen) { dest in
+                    strncpy(dest, cStr, maxPathLen - 1)
+                }
+            }
+        }
+
+        let connected = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard connected == 0 else { return nil }
+
+        let payload = command.hasSuffix("\n") ? command : (command + "\n")
+        let wrote = payload.withCString { cStr in
+            write(fd, cStr, strlen(cStr))
+        }
+        guard wrote > 0 else { return nil }
+
+        var buffer = [UInt8](repeating: 0, count: 256)
+        let count = read(fd, &buffer, buffer.count - 1)
+        guard count > 0 else { return nil }
+        return String(bytes: buffer.prefix(count), encoding: .utf8)
     }
 
     private func openConnection() throws -> io_connect_t {
@@ -389,7 +487,7 @@ public final class SMCClient: FanHardwareControlling, @unchecked Sendable {
         var input = SMCKeyData()
         var output = SMCKeyData()
         input.key = Self.fourCC(key)
-        input.keyInfo.dataSize = info.dataSize
+        input.keyInfo = info
         input.data8 = Self.kSMCWriteKey
 
         let typeString = Self.fourCCString(info.dataType)

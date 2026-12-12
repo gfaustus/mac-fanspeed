@@ -168,8 +168,74 @@ struct FanSpeedTests {
         #expect(controller.requiresAuthorization == false)
         #expect(mock.installedHelperCalls.count == 1)
 
+        mock.isHelperInstalled = false
+        mock.shouldThrowPrivilegeRequired = true
+        controller.userSelectedMode(.manual)
+        #expect(mock.installedHelperCalls.count == 2)
+        #expect(controller.requiresAuthorization == false)
+
         controller.shutDown()
         #expect(mock.autoCallCount >= 1)
+    }
+
+    @Test("FanController restores saved manual speed on launch and after sleep reset")
+    @MainActor
+    func manualModePersistenceAndWakeRecovery() throws {
+        let suiteName = "local.fanspeed.wake.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        defaults.set(FanControlMode.manual.rawValue, forKey: "fanspeed.mode")
+        defaults.set(4000.0, forKey: "fanspeed.manualRPM")
+
+        let unforcedSnapshot = ThermalSnapshot(
+            cpuPeakC: 48.0,
+            cpuAverageC: 45.0,
+            gpuPeakC: 42.0,
+            systemWarmestC: 49.0,
+            palmRestC: 31.0,
+            fans: [
+                FanReading(
+                    index: 0,
+                    actualRPM: 0,
+                    minimumRPM: 1200,
+                    maximumRPM: 7200,
+                    targetRPM: 0,
+                    isForcedMode: false
+                )
+            ]
+        )
+
+        let mock = MockFanHardware(snapshot: unforcedSnapshot)
+        let controller = FanController(hardware: mock, defaults: defaults)
+        #expect(controller.mode == .manual)
+        #expect(controller.manualRPM == 4000.0)
+        #expect(mock.appliedManualRPMs == [4000.0])
+
+        mock.currentSnapshot = ThermalSnapshot(
+            cpuPeakC: 48.0,
+            cpuAverageC: 45.0,
+            gpuPeakC: 42.0,
+            systemWarmestC: 49.0,
+            palmRestC: 31.0,
+            fans: [
+                FanReading(
+                    index: 0,
+                    actualRPM: 3980,
+                    minimumRPM: 1200,
+                    maximumRPM: 7200,
+                    targetRPM: 4000,
+                    isForcedMode: true
+                )
+            ]
+        )
+        controller.refresh()
+        #expect(mock.appliedManualRPMs.count == 1)
+
+        mock.currentSnapshot = unforcedSnapshot
+        controller.refresh()
+        #expect(mock.appliedManualRPMs.count == 2)
+        #expect(mock.appliedManualRPMs.last == 4000.0)
     }
 
     @Test("Live AppleSMC reads valid hardware thermal and fan telemetry")

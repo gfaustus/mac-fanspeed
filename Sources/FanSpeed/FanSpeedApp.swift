@@ -11,7 +11,7 @@ enum FanSpeedApp {
             switch first {
             case "apply_auto":
                 do {
-                    try SMCClient().writeFanModeDirect(manual: false, rpm: nil)
+                    try SMCClient().applyAutomaticMode()
                     return
                 } catch {
                     FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
@@ -21,7 +21,17 @@ enum FanSpeedApp {
             case "apply_manual":
                 let rpmValue = args.dropFirst().first.flatMap(Double.init) ?? 3000.0
                 do {
-                    try SMCClient().writeFanModeDirect(manual: true, rpm: rpmValue)
+                    try SMCClient().applyManualSpeed(rpm: rpmValue)
+                    return
+                } catch {
+                    FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
+                    exit(1)
+                }
+
+            case "authorize":
+                let rpmValue = args.dropFirst().first.flatMap(Double.init) ?? 3000.0
+                do {
+                    try SMCClient().installHelperAndApply(mode: .manual, rpm: rpmValue)
                     return
                 } catch {
                     FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))

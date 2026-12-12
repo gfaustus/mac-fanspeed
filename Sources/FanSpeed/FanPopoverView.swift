@@ -97,7 +97,17 @@ public struct FanPopoverView: View {
 
     private var modePickerSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Picker("Mode", selection: $controller.mode) {
+            Picker(
+                "Mode",
+                selection: Binding(
+                    get: { controller.mode },
+                    set: { newMode in
+                        DispatchQueue.main.async {
+                            controller.userSelectedMode(newMode)
+                        }
+                    }
+                )
+            ) {
                 ForEach(FanControlMode.allCases, id: \.self) { mode in
                     Text(mode.title).tag(mode)
                 }
@@ -207,11 +217,20 @@ public struct FanPopoverView: View {
                     value: Binding(
                         get: { controller.manualRPM },
                         set: { newValue in
-                            controller.setManualRPM(newValue, applyImmediately: true)
+                            DispatchQueue.main.async {
+                                controller.setManualRPM(newValue, applyImmediately: controller.isHelperInstalled)
+                            }
                         }
                     ),
                     in: fan.minimumRPM...max(fan.minimumRPM + 100, fan.maximumRPM),
-                    step: 50
+                    step: 50,
+                    onEditingChanged: { editing in
+                        if !editing {
+                            DispatchQueue.main.async {
+                                controller.commitManualRPMFromUI()
+                            }
+                        }
+                    }
                 )
 
                 HStack {
@@ -232,6 +251,7 @@ public struct FanPopoverView: View {
                 ForEach([0, 25, 50, 75, 100], id: \.self) { presetPercent in
                     Button(presetPercent == 0 ? "Min" : (presetPercent == 100 ? "Max" : "\(presetPercent)%")) {
                         controller.setManualPercent(Double(presetPercent))
+                        controller.commitManualRPMFromUI()
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -249,7 +269,17 @@ public struct FanPopoverView: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
 
-                Picker("Sensor", selection: $controller.sensorSource) {
+                Picker(
+                    "Sensor",
+                    selection: Binding(
+                        get: { controller.sensorSource },
+                        set: { newSource in
+                            DispatchQueue.main.async {
+                                controller.sensorSource = newSource
+                            }
+                        }
+                    )
+                ) {
                     ForEach(TemperatureSensorSource.allCases, id: \.self) { source in
                         Text(source.title).tag(source)
                     }
@@ -426,6 +456,7 @@ public struct FanPopoverView: View {
         let filtered = manualInputText.trimmingCharacters(in: .whitespacesAndNewlines)
         if let parsed = Double(filtered) {
             controller.setManualRPM(parsed, applyImmediately: true)
+            controller.commitManualRPMFromUI()
             syncManualText()
         } else {
             syncManualText()
