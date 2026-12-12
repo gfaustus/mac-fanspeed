@@ -1,0 +1,79 @@
+import AppKit
+import SwiftUI
+
+@MainActor
+public final class AppDelegate: NSObject, NSApplicationDelegate {
+    public let controller = FanController()
+    private var statusItem: NSStatusItem?
+    private let popover = NSPopover()
+
+    public func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem = item
+
+        if let button = item.button {
+            button.target = self
+            button.action = #selector(togglePopover(_:))
+            button.imagePosition = .imageLeading
+            button.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+            button.toolTip = "FanSpeed"
+        }
+
+        popover.contentSize = NSSize(width: 380, height: 360)
+        popover.behavior = .transient
+        popover.animates = true
+        popover.contentViewController = NSHostingController(rootView: FanPopoverView(controller: controller))
+
+        controller.onStatusBarChange = { [weak self] in
+            self?.updateStatusButton()
+        }
+
+        updateStatusButton()
+        controller.startMonitoring()
+    }
+
+    public func applicationWillTerminate(_ notification: Notification) {
+        controller.shutDown()
+    }
+
+    public func updateStatusButton() {
+        guard let button = statusItem?.button else { return }
+        let symbol = controller.mode == .automatic ? "fanblades" : "fanblades.fill"
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "FanSpeed")
+        button.image?.isTemplate = true
+        button.title = controller.showMenuBarText ? " \(controller.menuBarLabel)" : ""
+    }
+
+    @objc private func togglePopover(_ sender: AnyObject?) {
+        guard let button = statusItem?.button else { return }
+        if popover.isShown {
+            popover.performClose(sender)
+        } else {
+            controller.refresh()
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            popover.contentViewController?.view.window?.makeKey()
+        }
+    }
+
+    public static func renderSnapshotPNG(controller: FanController, to outputURL: URL) throws -> CGSize {
+        let view = FanPopoverView(controller: controller)
+            .environment(\.colorScheme, .dark)
+        let hostingView = NSHostingView(rootView: view)
+        let fitting = hostingView.fittingSize
+        let size = NSSize(width: max(380, fitting.width), height: max(260, fitting.height))
+        hostingView.frame = NSRect(origin: .zero, size: size)
+        hostingView.layoutSubtreeIfNeeded()
+
+        guard let rep = hostingView.bitmapImageRepForCachingDisplay(in: hostingView.bounds) else {
+            throw CocoaError(.coderInvalidValue)
+        }
+        hostingView.cacheDisplay(in: hostingView.bounds, to: rep)
+        guard let pngData = rep.representation(using: .png, properties: [:]) else {
+            throw CocoaError(.coderInvalidValue)
+        }
+        try pngData.write(to: outputURL)
+        return CGSize(width: rep.pixelsWide, height: rep.pixelsHigh)
+    }
+}

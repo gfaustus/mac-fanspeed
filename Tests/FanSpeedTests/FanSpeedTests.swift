@@ -1,0 +1,221 @@
+import Foundation
+import Testing
+@testable import FanSpeed
+
+final class MockFanHardware: FanHardwareControlling, @unchecked Sendable {
+    var currentSnapshot: ThermalSnapshot
+    var isHelperInstalled: Bool = true
+    var shouldThrowPrivilegeRequired: Bool = false
+    var autoCallCount: Int = 0
+    var appliedManualRPMs: [Double] = []
+    var installedHelperCalls: [(FanControlMode, Double)] = []
+
+    init(snapshot: ThermalSnapshot) {
+        self.currentSnapshot = snapshot
+    }
+
+    func readSnapshot() throws -> ThermalSnapshot {
+        currentSnapshot
+    }
+
+    func applyAutomaticMode() throws {
+        if shouldThrowPrivilegeRequired {
+            throw SMCError.privilegeRequired
+        }
+        autoCallCount += 1
+    }
+
+    func applyManualSpeed(rpm: Double) throws {
+        if shouldThrowPrivilegeRequired {
+            throw SMCError.privilegeRequired
+        }
+        appliedManualRPMs.append(rpm)
+    }
+
+    func installHelperAndApply(mode: FanControlMode, rpm: Double) throws {
+        isHelperInstalled = true
+        shouldThrowPrivilegeRequired = false
+        installedHelperCalls.append((mode, rpm))
+        switch mode {
+        case .automatic:
+            autoCallCount += 1
+        case .manual, .curve:
+            appliedManualRPMs.append(rpm)
+        }
+    }
+}
+
+@Suite("FanSpeed Tests")
+struct FanSpeedTests {
+    @Test("FanCurve interpolates piecewise linearly and clamps endpoints")
+    func curveInterpolation() {
+        let curve = FanCurve(points: [
+            CurvePoint(temperatureC: 40, speedPercent: 20),
+            CurvePoint(temperatureC: 60, speedPercent: 60),
+            CurvePoint(temperatureC: 80, speedPercent: 100)
+        ])
+
+        #expect(curve.interpolatedSpeedPercent(forTemperatureC: 30) == 20)
+        #expect(curve.interpolatedSpeedPercent(forTemperatureC: 40) == 20)
+        #expect(curve.interpolatedSpeedPercent(forTemperatureC: 50) == 40)
+        #expect(curve.interpolatedSpeedPercent(forTemperatureC: 60) == 60)
+        #expect(curve.interpolatedSpeedPercent(forTemperatureC: 70) == 80)
+        #expect(curve.interpolatedSpeedPercent(forTemperatureC: 95) == 100)
+
+        let target50 = curve.targetRPM(forTemperatureC: 50, minimumRPM: 1200, maximumRPM: 7200)
+        #expect(target50 == 3600)
+    }
+
+    @Test("FanCurve enforces node ordering and count limits")
+    func curvePointEditing() {
+        var curve = FanCurve(points: [
+            CurvePoint(temperatureC: 40, speedPercent: 10),
+            CurvePoint(temperatureC: 60, speedPercent: 50),
+            CurvePoint(temperatureC: 80, speedPercent: 90)
+        ])
+
+        let middleID = curve.points[1].id
+        curve.updatePoint(id: middleID, temperatureC: 95, speedPercent: 75)
+        #expect(curve.points[1].temperatureC == 79)
+        #expect(curve.points[1].speedPercent == 75)
+
+        let added = curve.addPoint(temperatureC: 50, speedPercent: 35)
+        #expect(added != nil)
+        #expect(curve.points.count == 4)
+        #expect(curve.points.map(\.temperatureC) == [40, 50, 79, 80])
+
+        #expect(curve.removePoint(id: middleID) == true)
+        #expect(curve.points.count == 3)
+    }
+
+    @Test("CurveGraphGeometry round trips coordinates and hit tests nodes")
+    func graphGeometry() {
+        let geometry = CurveGraphGeometry(canvasSize: CGSize(width: 352, height: 175))
+        for temp in stride(from: 30.0, through: 100.0, by: 10.0) {
+            for speed in stride(from: 0.0, through: 100.0, by: 25.0) {
+                let pt = geometry.position(forTemperatureC: temp, speedPercent: speed)
+                #expect(geometry.plotRect.insetBy(dx: -0.5, dy: -0.5).contains(pt))
+                let roundTrip = geometry.values(at: pt)
+                #expect(abs(roundTrip.temperatureC - temp) <= 1.0)
+                #expect(abs(roundTrip.speedPercent - speed) <= 1.0)
+            }
+        }
+
+        let node = CurvePoint(temperatureC: 58, speedPercent: 42)
+        let nodePos = geometry.position(for: node)
+        let hit = geometry.nearestPoint(in: [node], to: CGPoint(x: nodePos.x + 5, y: nodePos.y - 4))
+        #expect(hit?.id == node.id)
+    }
+
+    @Test("FanController switches modes, applies hysteresis, and handles authorization")
+    @MainActor
+    func controllerBehavior() throws {
+        let suiteName = "local.fanspeed.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let initialSnapshot = ThermalSnapshot(
+            cpuPeakC: 50.0,
+            cpuAverageC: 46.0,
+            gpuPeakC: 44.0,
+            systemWarmestC: 52.0,
+            palmRestC: 32.0,
+            fans: [
+                FanReading(
+                    index: 0,
+                    actualRPM: 2000,
+                    minimumRPM: 1200,
+                    maximumRPM: 7200,
+                    targetRPM: 2000,
+                    isForcedMode: false
+                )
+            ]
+        )
+
+        let mock = MockFanHardware(snapshot: initialSnapshot)
+        let controller = FanController(hardware: mock, defaults: defaults)
+        #expect(controller.mode == .automatic)
+
+        controller.setManualRPM(4500)
+        #expect(controller.mode == .manual)
+        #expect(mock.appliedManualRPMs.last == 4500)
+
+        controller.setManualPercent(50)
+        #expect(controller.manualRPM == 4200)
+        #expect(mock.appliedManualRPMs.last == 4200)
+
+        controller.curve = FanCurve(points: [
+            CurvePoint(temperatureC: 40, speedPercent: 0),
+            CurvePoint(temperatureC: 80, speedPercent: 100)
+        ])
+        controller.mode = .curve
+        #expect(mock.appliedManualRPMs.last == 2700)
+
+        let countBeforeSmallChange = mock.appliedManualRPMs.count
+        mock.currentSnapshot.cpuPeakC = 50.1
+        controller.refresh()
+        #expect(mock.appliedManualRPMs.count == countBeforeSmallChange)
+
+        mock.currentSnapshot.cpuPeakC = 60.0
+        controller.refresh()
+        #expect(mock.appliedManualRPMs.last == 4200)
+
+        mock.shouldThrowPrivilegeRequired = true
+        controller.setManualRPM(5000)
+        #expect(controller.requiresAuthorization == true)
+
+        controller.authorizeAndApply()
+        #expect(controller.requiresAuthorization == false)
+        #expect(mock.installedHelperCalls.count == 1)
+
+        controller.shutDown()
+        #expect(mock.autoCallCount >= 1)
+    }
+
+    @Test("Live AppleSMC reads valid hardware thermal and fan telemetry")
+    func liveSMCTelemetry() throws {
+        let client = SMCClient()
+        let snapshot = try client.readSnapshot()
+        #expect(snapshot.cpuPeakC >= 15.0 && snapshot.cpuPeakC <= 120.0)
+        #expect(!snapshot.fans.isEmpty)
+        let fan = snapshot.primaryFan
+        #expect(fan.minimumRPM > 500.0)
+        #expect(fan.maximumRPM > fan.minimumRPM)
+    }
+
+    @Test("Popover UI renders valid visual snapshots in all three modes")
+    @MainActor
+    func visualSnapshotRendering() throws {
+        let suiteName = "local.fanspeed.render.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("fanspeed_test_render_\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let controller = FanController(hardware: SMCClient(), defaults: defaults)
+        for mode in FanControlMode.allCases {
+            controller.mode = mode
+            let outURL = tempDir.appendingPathComponent("mode_\(mode.rawValue).png")
+            let size = try AppDelegate.renderSnapshotPNG(controller: controller, to: outURL)
+            #expect(size.width >= 380)
+            #expect(size.height >= 220)
+            let data = try Data(contentsOf: outURL)
+            #expect(data.count > 2000)
+        }
+    }
+
+    @Test("User facing strings follow clean punctuation rules")
+    func copyCompliance() {
+        let strings: [String] =
+            FanControlMode.allCases.flatMap { [$0.title, $0.summary] } +
+            TemperatureSensorSource.allCases.map(\.title) +
+            CurvePreset.allCases.map(\.title)
+
+        for text in strings {
+            #expect(!text.contains(";"))
+            #expect(!text.contains("-"))
+        }
+    }
+}
