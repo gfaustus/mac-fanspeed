@@ -9,61 +9,23 @@ permissions:
   contents: write
 
 jobs:
-  build:
-    name: Build ${{ matrix.arch }}
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      matrix:
-        include:
-          - arch: x86_64
-            runner: macos-13
-          - arch: arm64
-            runner: macos-14
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Build binaries
-        run: swift build -c release --arch "${{ matrix.arch }}"
-
-      - name: Find binaries
-        run: |
-          FANSPEED=$(find .build -type f -name FanSpeed -perm -111 | grep -v '/FanSpeedTests/' | head -n 1)
-          HELPER=$(find .build -type f -name fanspeed_helper -perm -111 | head -n 1)
-          test -n "$FANSPEED"
-          test -n "$HELPER"
-          mkdir -p release-native/${{ matrix.arch }}
-          cp "$FANSPEED" release-native/${{ matrix.arch }}/FanSpeed
-          cp "$HELPER" release-native/${{ matrix.arch }}/fanspeed_helper
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.arch }}
-          path: release-native/${{ matrix.arch }}
-
-  release:
-    name: Package and publish
-    needs: build
+  build-release:
+    name: Build and publish
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/download-artifact@v4
-        with:
-          path: release-native
-          merge-multiple: false
-
       - name: Assemble universal application
         run: |
+          swift build -c release --arch x86_64 --arch arm64
+          FANSPEED=$(find .build -type f -name FanSpeed -perm -111 | grep -v '/FanSpeedTests/' | head -n 1)
+          HELPER=$(find .build -type f -name fanspeed_helper -perm -111 | head -n 1)
+          test -n "$FANSPEED"
+          test -n "$HELPER"
           mkdir -p dist/FanSpeed.app/Contents/MacOS
           mkdir -p dist/FanSpeed.app/Contents/Resources
-          lipo -create \
-            release-native/x86_64/FanSpeed \
-            release-native/arm64/FanSpeed \
-            -output dist/FanSpeed.app/Contents/MacOS/FanSpeed
-          lipo -create \
-            release-native/x86_64/fanspeed_helper \
-            release-native/arm64/fanspeed_helper \
-            -output dist/FanSpeed.app/Contents/Resources/fanspeed_helper
+          cp "$FANSPEED" dist/FanSpeed.app/Contents/MacOS/FanSpeed
+          cp "$HELPER" dist/FanSpeed.app/Contents/Resources/fanspeed_helper
           cp Resources/Info.plist dist/FanSpeed.app/Contents/Info.plist
           chmod 755 dist/FanSpeed.app/Contents/MacOS/FanSpeed dist/FanSpeed.app/Contents/Resources/fanspeed_helper
           codesign --force --sign "-" dist/FanSpeed.app/Contents/Resources/fanspeed_helper
