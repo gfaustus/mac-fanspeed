@@ -42,6 +42,140 @@ public enum TemperatureSensorSource: String, Codable, CaseIterable, Equatable, S
     }
 }
 
+public enum FanSmoothingPreset: String, Codable, CaseIterable, Equatable, Sendable {
+    case responsive
+    case standard
+    case steady
+
+    public var title: String {
+        switch self {
+        case .responsive: "Fast"
+        case .standard: "Smooth"
+        case .steady: "Ultra Smooth"
+        }
+    }
+
+    public var alphaUp: Double {
+        switch self {
+        case .responsive: 0.40
+        case .standard: 0.22
+        case .steady: 0.12
+        }
+    }
+
+    public var alphaDown: Double {
+        switch self {
+        case .responsive: 0.20
+        case .standard: 0.10
+        case .steady: 0.06
+        }
+    }
+
+    public var deadbandUpRPM: Double {
+        switch self {
+        case .responsive: 60.0
+        case .standard: 90.0
+        case .steady: 130.0
+        }
+    }
+
+    public var deadbandDownRPM: Double {
+        switch self {
+        case .responsive: 90.0
+        case .standard: 140.0
+        case .steady: 180.0
+        }
+    }
+
+    public var maxStepUpRPM: Double {
+        switch self {
+        case .responsive: 400.0
+        case .standard: 220.0
+        case .steady: 130.0
+        }
+    }
+
+    public var maxStepDownRPM: Double {
+        switch self {
+        case .responsive: 200.0
+        case .standard: 110.0
+        case .steady: 70.0
+        }
+    }
+}
+
+public struct FanSmoothingState: Sendable, Equatable {
+    public static let windowSize: Int = 3
+
+    public private(set) var recentTemperatures: [Double] = []
+    public private(set) var smoothedTemperatureC: Double?
+
+    public init(initialTemperatureC: Double? = nil) {
+        if let temp = initialTemperatureC {
+            self.recentTemperatures = [temp]
+            self.smoothedTemperatureC = temp
+        }
+    }
+
+    public mutating func reset(to temperatureC: Double) {
+        recentTemperatures = [temperatureC]
+        smoothedTemperatureC = temperatureC
+    }
+
+    @discardableResult
+    public mutating func recordTemperature(_ rawTemperatureC: Double, preset: FanSmoothingPreset) -> Double {
+        recentTemperatures.append(rawTemperatureC)
+        if recentTemperatures.count > Self.windowSize {
+            recentTemperatures.removeFirst(recentTemperatures.count - Self.windowSize)
+        }
+
+        let sorted = recentTemperatures.sorted()
+        let median = sorted[sorted.count / 2]
+        let filteredInput = 0.75 * median + 0.25 * rawTemperatureC
+
+        guard let previous = smoothedTemperatureC else {
+            smoothedTemperatureC = rawTemperatureC
+            return rawTemperatureC
+        }
+
+        let alpha = filteredInput >= previous ? preset.alphaUp : preset.alphaDown
+        let updated = previous + alpha * (filteredInput - previous)
+        smoothedTemperatureC = updated
+        return updated
+    }
+
+    public func nextTargetRPM(
+        desiredRPM: Double,
+        lastAppliedRPM: Double?,
+        minimumRPM: Double,
+        maximumRPM: Double,
+        preset: FanSmoothingPreset,
+        forceImmediate: Bool
+    ) -> Double? {
+        let clampedDesired = min(max(desiredRPM.rounded(), minimumRPM), maximumRPM)
+        guard !forceImmediate, let previous = lastAppliedRPM else {
+            return clampedDesired
+        }
+
+        let delta = clampedDesired - previous
+        if delta > 0 {
+            guard delta >= preset.deadbandUpRPM else {
+                return nil
+            }
+            let step = min(delta, preset.maxStepUpRPM)
+            return min(max((previous + step).rounded(), minimumRPM), maximumRPM)
+        } else if delta < 0 {
+            guard abs(delta) >= preset.deadbandDownRPM else {
+                return nil
+            }
+            let step = min(abs(delta), preset.maxStepDownRPM)
+            return min(max((previous - step).rounded(), minimumRPM), maximumRPM)
+        } else {
+            return nil
+        }
+    }
+}
+
 public struct CurvePoint: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     public var temperatureC: Double

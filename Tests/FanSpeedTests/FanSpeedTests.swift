@@ -158,7 +158,14 @@ struct FanSpeedTests {
 
         mock.currentSnapshot.cpuPeakC = 60.0
         controller.refresh()
-        #expect(mock.appliedManualRPMs.last == 4200)
+        #expect(mock.appliedManualRPMs.count == countBeforeSmallChange)
+
+        for _ in 0..<18 {
+            controller.refresh()
+        }
+        let rampedRPM = try #require(mock.appliedManualRPMs.last)
+        #expect(rampedRPM > 2700)
+        #expect(rampedRPM <= 4200)
 
         mock.shouldThrowPrivilegeRequired = true
         controller.setManualRPM(5000)
@@ -272,11 +279,56 @@ struct FanSpeedTests {
         }
     }
 
+    @Test("FanSmoothingState filters spikes, smooths ramps, and limits RPM slew rate")
+    func smoothingAlgorithmBehavior() {
+        var state = FanSmoothingState(initialTemperatureC: 50.0)
+        let preset = FanSmoothingPreset.standard
+
+        _ = state.recordTemperature(50.0, preset: preset)
+        let spikeTemp = state.recordTemperature(75.0, preset: preset)
+        #expect(spikeTemp < 52.0)
+
+        let postSpikeTemp = state.recordTemperature(50.0, preset: preset)
+        #expect(abs(postSpikeTemp - 50.0) < 1.5)
+
+        let noChange = state.nextTargetRPM(
+            desiredRPM: 2760,
+            lastAppliedRPM: 2700,
+            minimumRPM: 1200,
+            maximumRPM: 7200,
+            preset: preset,
+            forceImmediate: false
+        )
+        #expect(noChange == nil)
+
+        let stepUp = state.nextTargetRPM(
+            desiredRPM: 4500,
+            lastAppliedRPM: 2700,
+            minimumRPM: 1200,
+            maximumRPM: 7200,
+            preset: preset,
+            forceImmediate: false
+        )
+        #expect(stepUp == 2700 + preset.maxStepUpRPM)
+
+        let stepDown = state.nextTargetRPM(
+            desiredRPM: 1500,
+            lastAppliedRPM: 2700,
+            minimumRPM: 1200,
+            maximumRPM: 7200,
+            preset: preset,
+            forceImmediate: false
+        )
+        #expect(stepDown == 2700 - preset.maxStepDownRPM)
+        #expect(preset.maxStepDownRPM < preset.maxStepUpRPM)
+    }
+
     @Test("User facing strings follow clean punctuation rules")
     func copyCompliance() {
         let strings: [String] =
             FanControlMode.allCases.flatMap { [$0.title, $0.summary] } +
             TemperatureSensorSource.allCases.map(\.title) +
+            FanSmoothingPreset.allCases.map(\.title) +
             CurvePreset.allCases.map(\.title)
 
         for text in strings {

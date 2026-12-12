@@ -264,11 +264,7 @@ public struct FanPopoverView: View {
     private var curveModeSection: some View {
         let fan = controller.snapshot.primaryFan
         return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Text("Sensor")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-
+            HStack(spacing: 6) {
                 Picker(
                     "Sensor",
                     selection: Binding(
@@ -286,19 +282,40 @@ public struct FanPopoverView: View {
                 }
                 .labelsHidden()
                 .controlSize(.small)
-                .frame(width: 135)
+                .frame(width: 118)
 
-                Spacer()
+                Picker(
+                    "Smoothing",
+                    selection: Binding(
+                        get: { controller.smoothingPreset },
+                        set: { newPreset in
+                            DispatchQueue.main.async {
+                                controller.smoothingPreset = newPreset
+                            }
+                        }
+                    )
+                ) {
+                    ForEach(FanSmoothingPreset.allCases, id: \.self) { preset in
+                        Text(preset.title).tag(preset)
+                    }
+                }
+                .labelsHidden()
+                .controlSize(.small)
+                .frame(width: 102)
 
-                Text("Target: \(Int(controller.computedTargetRPM.rounded())) RPM (\(Int(controller.computedSpeedPercent.rounded()))%)")
+                Spacer(minLength: 4)
+
+                Text("Target \(Int(controller.activeTargetRPM.rounded())) RPM (\(Int(controller.computedSpeedPercent.rounded()))%)")
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
                     .foregroundStyle(Color.accentColor)
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
 
             CurveGraphCanvas(
                 curve: controller.curve,
-                currentTemperatureC: controller.currentSensorTemperatureC,
+                currentTemperatureC: controller.smoothedTemperatureC,
                 currentSpeedPercent: controller.computedSpeedPercent,
                 selectedPointID: $selectedPointID,
                 onPointMoved: { id, temp, speed in
