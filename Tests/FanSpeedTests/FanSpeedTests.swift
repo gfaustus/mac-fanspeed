@@ -321,6 +321,20 @@ struct FanSpeedTests {
         )
         #expect(stepDown == 2700 - preset.maxStepDownRPM)
         #expect(preset.maxStepDownRPM < preset.maxStepUpRPM)
+
+        for presetCase in CurvePreset.allCases {
+            let curve = FanCurve(points: presetCase.points)
+            #expect(CurvePreset.matching(curve) == presetCase)
+        }
+        var customCurve = FanCurve(points: CurvePreset.balanced.points)
+        if let firstID = customCurve.points.first?.id {
+            customCurve.updatePoint(id: firstID, temperatureC: 44, speedPercent: 28)
+            #expect(CurvePreset.matching(customCurve) == nil)
+        }
+
+        #expect(ThermalPalette.band(forTemperatureC: 42) == .cool)
+        #expect(ThermalPalette.band(forTemperatureC: 62) == .warm)
+        #expect(ThermalPalette.band(forTemperatureC: 82) == .hot)
     }
 
     @Test("User facing strings follow clean punctuation rules")

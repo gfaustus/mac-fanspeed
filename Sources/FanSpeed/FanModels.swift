@@ -248,6 +248,22 @@ public enum CurvePreset: String, CaseIterable, Equatable, Sendable {
             ]
         }
     }
+
+    public func matches(_ curve: FanCurve, tolerance: Double = 0.5) -> Bool {
+        let presetPoints = points
+        let curvePoints = curve.points
+        guard presetPoints.count == curvePoints.count else {
+            return false
+        }
+        return zip(presetPoints, curvePoints).allSatisfy { lhs, rhs in
+            abs(lhs.temperatureC - rhs.temperatureC) <= tolerance &&
+            abs(lhs.speedPercent - rhs.speedPercent) <= tolerance
+        }
+    }
+
+    public static func matching(_ curve: FanCurve) -> CurvePreset? {
+        allCases.first { $0.matches(curve) }
+    }
 }
 
 public struct FanCurve: Codable, Equatable, Sendable {

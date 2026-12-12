@@ -66,8 +66,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     public static func renderSnapshotPNG(controller: FanController, to outputURL: URL) throws -> CGSize {
         let view = FanPopoverView(controller: controller)
+            .background(Color(red: 0.11, green: 0.11, blue: 0.13))
             .environment(\.colorScheme, .dark)
         let hostingView = NSHostingView(rootView: view)
+        hostingView.appearance = NSAppearance(named: .darkAqua)
         let fitting = hostingView.fittingSize
         let size = NSSize(width: max(380, fitting.width), height: max(260, fitting.height))
         hostingView.frame = NSRect(origin: .zero, size: size)

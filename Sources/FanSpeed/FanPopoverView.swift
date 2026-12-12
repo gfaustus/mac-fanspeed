@@ -2,6 +2,61 @@ import AppKit
 import ServiceManagement
 import SwiftUI
 
+enum ThermalBand {
+    case cool
+    case warm
+    case hot
+}
+
+enum ThermalPalette {
+    static let warmThresholdC: Double = 55.0
+    static let hotThresholdC: Double = 75.0
+
+    static func band(forTemperatureC temperatureC: Double) -> ThermalBand {
+        if temperatureC < warmThresholdC {
+            return .cool
+        } else if temperatureC <= hotThresholdC {
+            return .warm
+        } else {
+            return .hot
+        }
+    }
+
+    static func color(forTemperatureC temperatureC: Double) -> Color {
+        switch band(forTemperatureC: temperatureC) {
+        case .cool:
+            Color(red: 0.20, green: 0.68, blue: 0.95)
+        case .warm:
+            Color(red: 1.00, green: 0.62, blue: 0.18)
+        case .hot:
+            Color(red: 1.00, green: 0.36, blue: 0.32)
+        }
+    }
+}
+
+private struct HUDCard: ViewModifier {
+    var padding: CGFloat = 10
+
+    func body(content: Content) -> some View {
+        content
+            .padding(padding)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.primary.opacity(0.05))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1)
+            )
+    }
+}
+
+extension View {
+    func hudCard(padding: CGFloat = 10) -> some View {
+        modifier(HUDCard(padding: padding))
+    }
+}
+
 public struct FanPopoverView: View {
     @ObservedObject var controller: FanController
     @State private var manualInputText: String = ""
@@ -13,8 +68,9 @@ public struct FanPopoverView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             headerSection
+            tachometerSection
             modePickerSection
 
             if controller.requiresAuthorization || (!controller.isHelperInstalled && controller.mode != .automatic) {
@@ -32,7 +88,6 @@ public struct FanPopoverView: View {
                 }
             }
 
-            Divider()
             footerSection
         }
         .padding(14)
@@ -49,54 +104,196 @@ public struct FanPopoverView: View {
         }
     }
 
+    private var statusIndicatorColor: Color {
+        if controller.requiresAuthorization {
+            return .orange
+        }
+        if controller.mode == .automatic {
+            return .secondary
+        }
+        return controller.isHelperInstalled ? .green : .orange
+    }
+
+    private var sanitizedStatusMessage: String {
+        controller.statusMessage
+            .replacingOccurrences(of: ";", with: " ")
+            .replacingOccurrences(of: "-", with: " ")
+    }
+
     private var headerSection: some View {
-        HStack(spacing: 10) {
+        let currentTemp = controller.currentSensorTemperatureC
+        let tempColor = ThermalPalette.color(forTemperatureC: currentTemp)
+
+        return HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(tempColor.opacity(0.16))
+                    .frame(width: 30, height: 30)
+                Image(systemName: controller.mode == .automatic ? "fanblades" : "fanblades.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(tempColor)
+            }
+
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Image(systemName: controller.mode == .automatic ? "fanblades" : "fanblades.fill")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
-                    Text("FanSpeed")
-                        .font(.system(size: 15, weight: .bold))
+                Text("FanSpeed")
+                    .font(.system(size: 14, weight: .bold))
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(statusIndicatorColor)
+                        .frame(width: 6, height: 6)
+                    Text(sanitizedStatusMessage)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-                Text(controller.statusMessage)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
             }
 
-            Spacer()
+            Spacer(minLength: 8)
 
-            HStack(spacing: 8) {
-                metricPill(
-                    label: controller.sensorSource.title,
-                    value: "\(Int(controller.currentSensorTemperatureC.rounded()))°C"
-                )
-                metricPill(
-                    label: "Actual",
-                    value: "\(Int(controller.snapshot.primaryFan.actualRPM.rounded())) RPM"
-                )
-            }
+            metricPill(
+                label: controller.sensorSource.title,
+                value: "\(Int(currentTemp.rounded()))°C",
+                tint: tempColor
+            )
         }
     }
 
-    private func metricPill(label: String, value: String) -> some View {
-        VStack(alignment: .trailing, spacing: 1) {
-            Text(label)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.system(size: 13, weight: .bold, design: .rounded))
-                .monospacedDigit()
+    private func metricPill(label: String, value: String, tint: Color) -> some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(tint)
+                .frame(width: 6, height: 6)
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(label)
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Text(value)
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundStyle(tint)
+                    .monospacedDigit()
+            }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 9)
         .padding(.vertical, 5)
-        .background(Color.primary.opacity(0.06))
-        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .background(tint.opacity(0.13))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(tint.opacity(0.32), lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private var tachometerSection: some View {
+        let fan = controller.snapshot.primaryFan
+        let span = max(fan.maximumRPM - fan.minimumRPM, 1.0)
+        let actual = fan.actualRPM
+        let target = controller.activeTargetRPM
+        let actualFraction = CGFloat(min(max((actual - fan.minimumRPM) / span, 0.0), 1.0))
+        let targetFraction = CGFloat(min(max((target - fan.minimumRPM) / span, 0.0), 1.0))
+        let tolerance = max(100.0, span * 0.03)
+        let delta = target - actual
+
+        let trend: (label: String, symbol: String) = {
+            if controller.mode == .automatic || target <= 0 || abs(delta) <= tolerance {
+                return ("Holding", "equal")
+            } else if delta > 0 {
+                return ("Spinning Up", "arrow.up")
+            } else {
+                return ("Spinning Down", "arrow.down")
+            }
+        }()
+
+        let fillColor = ThermalPalette.color(forTemperatureC: controller.currentSensorTemperatureC)
+        let actualPercent = Int(FanCurve.percent(
+            forRPM: actual,
+            minimumRPM: fan.minimumRPM,
+            maximumRPM: fan.maximumRPM
+        ).rounded())
+
+        return VStack(spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 5) {
+                        Text("Actual")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Label(trend.label, systemImage: trend.symbol)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                        Text("\(Int(actual.rounded()))")
+                            .font(.system(size: 18, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                        Text("RPM")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Spacer()
+
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text("Target")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    if controller.mode == .automatic {
+                        Text("System")
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("\(Int(target.rounded())) RPM (\(Int(controller.computedSpeedPercent.rounded()))%)")
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .foregroundStyle(fillColor)
+                            .monospacedDigit()
+                    }
+                }
+            }
+
+            GeometryReader { geo in
+                let width = geo.size.width
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.primary.opacity(0.09))
+                        .frame(height: 7)
+
+                    Capsule()
+                        .fill(fillColor)
+                        .frame(width: max(7, width * actualFraction), height: 7)
+                        .animation(.easeOut(duration: 0.35), value: actual)
+
+                    if controller.mode != .automatic && target > 0 {
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(Color.white)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 1.5)
+                                    .stroke(Color.black.opacity(0.45), lineWidth: 0.5)
+                            )
+                            .frame(width: 3, height: 13)
+                            .offset(x: min(max(width * targetFraction - 1.5, 0), max(0, width - 3)))
+                            .animation(.easeInOut(duration: 0.25), value: target)
+                    }
+                }
+                .frame(height: 13)
+            }
+            .frame(height: 13)
+
+            HStack {
+                Text("\(Int(fan.minimumRPM.rounded())) RPM")
+                Spacer()
+                Text("\(actualPercent)% of max")
+                Spacer()
+                Text("\(Int(fan.maximumRPM.rounded())) RPM")
+            }
+            .font(.system(size: 9, weight: .medium))
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
+        }
+        .hudCard(padding: 10)
     }
 
     private var modePickerSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 5) {
             Picker(
                 "Mode",
                 selection: Binding(
@@ -134,48 +331,94 @@ public struct FanPopoverView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
         }
-        .padding(8)
-        .background(Color.orange.opacity(0.12))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .padding(9)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.orange.opacity(0.13))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.orange.opacity(0.32), lineWidth: 1)
+        )
     }
 
     private var automaticModeSection: some View {
-        let fan = controller.snapshot.primaryFan
-        return VStack(alignment: .leading, spacing: 10) {
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                sensorCard(title: "CPU Peak", value: "\(Int(controller.snapshot.cpuPeakC.rounded()))°C")
-                sensorCard(title: "CPU Average", value: "\(Int(controller.snapshot.cpuAverageC.rounded()))°C")
-                sensorCard(title: "GPU Peak", value: "\(Int(controller.snapshot.gpuPeakC.rounded()))°C")
-                sensorCard(title: "System Warmest", value: "\(Int(controller.snapshot.systemWarmestC.rounded()))°C")
-            }
-
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Hardware Fan Range")
-                    .font(.system(size: 11, weight: .medium))
+                Text("Thermal Sensors")
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Text("\(Int(fan.minimumRPM.rounded())) to \(Int(fan.maximumRPM.rounded())) RPM")
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
+                Text("Click any card to set primary sensor")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
             }
-            .padding(.horizontal, 4)
+
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                ForEach(TemperatureSensorSource.allCases, id: \.self) { source in
+                    sensorCard(
+                        source: source,
+                        temperatureC: controller.snapshot.temperature(for: source)
+                    )
+                }
+            }
         }
+        .hudCard(padding: 10)
     }
 
-    private func sensorCard(title: String, value: String) -> some View {
-        HStack {
-            Text(title)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
-            Spacer()
-            Text(value)
-                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                .monospacedDigit()
+    private func sensorCard(source: TemperatureSensorSource, temperatureC: Double) -> some View {
+        let isSelected = (controller.sensorSource == source)
+        let fraction = CGFloat(min(max((temperatureC - 30.0) / 70.0, 0.0), 1.0))
+        let tint = ThermalPalette.color(forTemperatureC: temperatureC)
+
+        return Button {
+            DispatchQueue.main.async {
+                controller.sensorSource = source
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 4) {
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    Text(source.title)
+                        .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? .primary : .secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text("\(Int(temperatureC.rounded()))°C")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundStyle(tint)
+                        .monospacedDigit()
+                }
+
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.primary.opacity(0.08))
+                        Capsule()
+                            .fill(tint)
+                            .frame(width: max(4, geo.size.width * fraction))
+                    }
+                }
+                .frame(height: 4)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isSelected ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.05))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(isSelected ? Color.accentColor.opacity(0.55) : Color.clear, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(Color.primary.opacity(0.05))
-        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .buttonStyle(.plain)
     }
 
     private var manualModeSection: some View {
@@ -193,7 +436,7 @@ public struct FanPopoverView: View {
 
                 TextField("RPM", text: $manualInputText)
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 90)
+                    .frame(width: 86)
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .onSubmit {
                         commitManualText()
@@ -202,17 +445,20 @@ public struct FanPopoverView: View {
                 Button("Apply") {
                     commitManualText()
                 }
+                .buttonStyle(.borderedProminent)
                 .controlSize(.small)
 
                 Spacer()
 
                 Text("\(percent)% of max")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
 
-            VStack(spacing: 4) {
+            HStack(spacing: 6) {
+                manualStepButton(delta: -250, icon: "chevron.down", helpText: "Step Down 250 RPM", fan: fan)
+
                 Slider(
                     value: Binding(
                         get: { controller.manualRPM },
@@ -233,38 +479,68 @@ public struct FanPopoverView: View {
                     }
                 )
 
-                HStack {
-                    Text("\(Int(fan.minimumRPM.rounded())) RPM")
-                    Spacer()
-                    Text("\(Int(controller.manualRPM.rounded())) RPM")
-                        .fontWeight(.semibold)
-                        .foregroundStyle(Color.accentColor)
-                    Spacer()
-                    Text("\(Int(fan.maximumRPM.rounded())) RPM")
-                }
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
+                manualStepButton(delta: 250, icon: "chevron.up", helpText: "Step Up 250 RPM", fan: fan)
             }
 
             HStack(spacing: 6) {
                 ForEach([0, 25, 50, 75, 100], id: \.self) { presetPercent in
-                    Button(presetPercent == 0 ? "Min" : (presetPercent == 100 ? "Max" : "\(presetPercent)%")) {
-                        controller.setManualPercent(Double(presetPercent))
-                        controller.commitManualRPMFromUI()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .frame(maxWidth: .infinity)
+                    manualPresetButton(percent: presetPercent, fan: fan)
                 }
             }
+        }
+        .hudCard(padding: 10)
+    }
+
+    private func manualStepButton(delta: Double, icon: String, helpText: String, fan: FanReading) -> some View {
+        Button {
+            controller.setManualRPM(controller.manualRPM + delta, applyImmediately: true)
+            controller.commitManualRPMFromUI()
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 10, weight: .bold))
+                .frame(width: 16, height: 16)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .disabled(delta < 0 ? controller.manualRPM <= fan.minimumRPM : controller.manualRPM >= fan.maximumRPM)
+        .help(helpText)
+    }
+
+    @ViewBuilder
+    private func manualPresetButton(percent: Int, fan: FanReading) -> some View {
+        let title = percent == 0 ? "Min" : (percent == 100 ? "Max" : "\(percent)%")
+        let presetRPM = FanCurve.rpm(
+            forPercent: Double(percent),
+            minimumRPM: fan.minimumRPM,
+            maximumRPM: fan.maximumRPM
+        )
+        let isActive = abs(controller.manualRPM - presetRPM) <= 50.0
+
+        if isActive {
+            Button(title) {
+                controller.setManualPercent(Double(percent))
+                controller.commitManualRPMFromUI()
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .frame(maxWidth: .infinity)
+        } else {
+            Button(title) {
+                controller.setManualPercent(Double(percent))
+                controller.commitManualRPMFromUI()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .frame(maxWidth: .infinity)
         }
     }
 
     private var curveModeSection: some View {
         let fan = controller.snapshot.primaryFan
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
+        let activePreset = CurvePreset.matching(controller.curve)
+
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 8) {
                 Picker(
                     "Sensor",
                     selection: Binding(
@@ -282,7 +558,7 @@ public struct FanPopoverView: View {
                 }
                 .labelsHidden()
                 .controlSize(.small)
-                .frame(width: 118)
+                .frame(maxWidth: .infinity)
 
                 Picker(
                     "Smoothing",
@@ -301,20 +577,12 @@ public struct FanPopoverView: View {
                 }
                 .labelsHidden()
                 .controlSize(.small)
-                .frame(width: 102)
-
-                Spacer(minLength: 4)
-
-                Text("Target \(Int(controller.activeTargetRPM.rounded())) RPM (\(Int(controller.computedSpeedPercent.rounded()))%)")
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Color.accentColor)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
+                .frame(maxWidth: .infinity)
             }
 
             CurveGraphCanvas(
                 curve: controller.curve,
+                rawTemperatureC: controller.currentSensorTemperatureC,
                 currentTemperatureC: controller.smoothedTemperatureC,
                 currentSpeedPercent: controller.computedSpeedPercent,
                 selectedPointID: $selectedPointID,
@@ -327,29 +595,51 @@ public struct FanPopoverView: View {
                     }
                 }
             )
-            .frame(height: 175)
+            .frame(height: 165)
 
             selectedPointControls(fan: fan)
 
             HStack(spacing: 6) {
-                Text("Presets")
-                    .font(.system(size: 10, weight: .medium))
+                Text(activePreset == nil ? "Custom" : "Presets")
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
+                    .frame(width: 44, alignment: .leading)
+
                 ForEach(CurvePreset.allCases, id: \.self) { preset in
-                    Button(preset.title) {
-                        controller.applyPreset(preset)
-                        selectedPointID = controller.curve.points.first?.id
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
+                    curvePresetButton(preset: preset, isActive: preset == activePreset)
                 }
             }
+        }
+        .hudCard(padding: 10)
+    }
+
+    @ViewBuilder
+    private func curvePresetButton(preset: CurvePreset, isActive: Bool) -> some View {
+        if isActive {
+            Button(preset.title) {
+                controller.applyPreset(preset)
+                selectedPointID = controller.curve.points.first?.id
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.mini)
+            .frame(maxWidth: .infinity)
+        } else {
+            Button(preset.title) {
+                controller.applyPreset(preset)
+                selectedPointID = controller.curve.points.first?.id
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+            .frame(maxWidth: .infinity)
         }
     }
 
     private func selectedPointControls(fan: FanReading) -> some View {
-        let activePoint = controller.curve.points.first(where: { $0.id == selectedPointID }) ?? controller.curve.points.first
-        return VStack(alignment: .leading, spacing: 6) {
+        let points = controller.curve.points
+        let activePoint = points.first(where: { $0.id == selectedPointID }) ?? points.first
+        let activeIndex = activePoint.flatMap { pt in points.firstIndex(where: { $0.id == pt.id }) } ?? 0
+
+        return VStack(alignment: .leading, spacing: 5) {
             if let point = activePoint {
                 let pointRPM = Int(FanCurve.rpm(
                     forPercent: point.speedPercent,
@@ -358,51 +648,82 @@ public struct FanPopoverView: View {
                 ).rounded())
 
                 HStack(spacing: 8) {
-                    Text("Node: \(Int(point.temperatureC.rounded()))°C at \(Int(point.speedPercent.rounded()))% (\(pointRPM) RPM)")
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    Text("Node \(activeIndex + 1) of \(points.count)")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+
+                    Spacer(minLength: 4)
+
+                    HStack(spacing: 3) {
+                        Text("\(Int(point.temperatureC.rounded()))°C")
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .frame(minWidth: 32, alignment: .trailing)
+                        Stepper(
+                            "Temperature",
+                            onIncrement: {
+                                controller.updateCurvePoint(
+                                    id: point.id,
+                                    temperatureC: point.temperatureC + 1,
+                                    speedPercent: point.speedPercent
+                                )
+                            },
+                            onDecrement: {
+                                controller.updateCurvePoint(
+                                    id: point.id,
+                                    temperatureC: point.temperatureC - 1,
+                                    speedPercent: point.speedPercent
+                                )
+                            }
+                        )
+                        .labelsHidden()
+                        .controlSize(.mini)
+                    }
+
+                    HStack(spacing: 3) {
+                        Text("\(Int(point.speedPercent.rounded()))%")
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .frame(minWidth: 30, alignment: .trailing)
+                        Stepper(
+                            "Fan Speed",
+                            onIncrement: {
+                                controller.updateCurvePoint(
+                                    id: point.id,
+                                    temperatureC: point.temperatureC,
+                                    speedPercent: point.speedPercent + 5
+                                )
+                            },
+                            onDecrement: {
+                                controller.updateCurvePoint(
+                                    id: point.id,
+                                    temperatureC: point.temperatureC,
+                                    speedPercent: point.speedPercent - 5
+                                )
+                            }
+                        )
+                        .labelsHidden()
+                        .controlSize(.mini)
+                    }
+
+                    Text("\(pointRPM) RPM")
+                        .font(.system(size: 10, weight: .medium, design: .rounded))
+                        .foregroundStyle(.secondary)
                         .monospacedDigit()
+                        .frame(minWidth: 56, alignment: .trailing)
+                }
+
+                HStack(spacing: 6) {
+                    Text(
+                        points.count >= FanCurve.maximumPointCount
+                            ? "Node limit reached. Drag any node."
+                            : "Click graph to add or drag node."
+                    )
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
 
                     Spacer()
-
-                    Stepper(
-                        "Temp",
-                        onIncrement: {
-                            controller.updateCurvePoint(
-                                id: point.id,
-                                temperatureC: point.temperatureC + 1,
-                                speedPercent: point.speedPercent
-                            )
-                        },
-                        onDecrement: {
-                            controller.updateCurvePoint(
-                                id: point.id,
-                                temperatureC: point.temperatureC - 1,
-                                speedPercent: point.speedPercent
-                            )
-                        }
-                    )
-                    .labelsHidden()
-                    .controlSize(.mini)
-
-                    Stepper(
-                        "Speed",
-                        onIncrement: {
-                            controller.updateCurvePoint(
-                                id: point.id,
-                                temperatureC: point.temperatureC,
-                                speedPercent: point.speedPercent + 5
-                            )
-                        },
-                        onDecrement: {
-                            controller.updateCurvePoint(
-                                id: point.id,
-                                temperatureC: point.temperatureC,
-                                speedPercent: point.speedPercent - 5
-                            )
-                        }
-                    )
-                    .labelsHidden()
-                    .controlSize(.mini)
 
                     Button("Add Node") {
                         if let created = controller.addCurvePoint(
@@ -413,21 +734,21 @@ public struct FanPopoverView: View {
                         }
                     }
                     .controlSize(.mini)
-                    .disabled(controller.curve.points.count >= FanCurve.maximumPointCount)
+                    .disabled(points.count >= FanCurve.maximumPointCount)
 
                     Button("Remove") {
                         controller.removeCurvePoint(id: point.id)
                         selectedPointID = controller.curve.points.first?.id
                     }
                     .controlSize(.mini)
-                    .disabled(controller.curve.points.count <= FanCurve.minimumPointCount)
+                    .disabled(points.count <= FanCurve.minimumPointCount)
                 }
             }
         }
     }
 
     private var footerSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 14) {
                 Toggle("Show RPM in Menu Bar", isOn: $controller.showMenuBarText)
                     .toggleStyle(.checkbox)
@@ -452,17 +773,25 @@ public struct FanPopoverView: View {
 
                 Spacer()
 
-                Button("Refresh") {
+                Button {
                     controller.refresh()
+                } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                        .font(.system(size: 11))
                 }
+                .buttonStyle(.borderless)
                 .controlSize(.small)
 
                 Button("Quit") {
                     NSApp.terminate(nil)
                 }
+                .buttonStyle(.borderless)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
                 .controlSize(.small)
             }
         }
+        .hudCard(padding: 8)
     }
 
     private func syncManualText() {
@@ -497,6 +826,7 @@ public struct FanPopoverView: View {
 
 public struct CurveGraphCanvas: View {
     public let curve: FanCurve
+    public let rawTemperatureC: Double
     public let currentTemperatureC: Double
     public let currentSpeedPercent: Double
     @Binding public var selectedPointID: UUID?
@@ -507,6 +837,7 @@ public struct CurveGraphCanvas: View {
 
     public init(
         curve: FanCurve,
+        rawTemperatureC: Double? = nil,
         currentTemperatureC: Double,
         currentSpeedPercent: Double,
         selectedPointID: Binding<UUID?>,
@@ -514,6 +845,7 @@ public struct CurveGraphCanvas: View {
         onPointAdded: @escaping (Double, Double) -> Void
     ) {
         self.curve = curve
+        self.rawTemperatureC = rawTemperatureC ?? currentTemperatureC
         self.currentTemperatureC = currentTemperatureC
         self.currentSpeedPercent = currentSpeedPercent
         self._selectedPointID = selectedPointID
@@ -525,12 +857,13 @@ public struct CurveGraphCanvas: View {
         GeometryReader { proxy in
             let geometry = CurveGraphGeometry(canvasSize: proxy.size)
             ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(Color.primary.opacity(0.05))
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.primary.opacity(0.04))
 
                 Canvas { context, size in
                     let geo = CurveGraphGeometry(canvasSize: size)
                     drawGrid(context: &context, geometry: geo)
+                    drawRawTemperatureMarker(context: &context, geometry: geo)
                     drawCurveAreaAndLine(context: &context, geometry: geo)
                     drawCurrentOperatingMarker(context: &context, geometry: geo)
                     drawControlNodes(context: &context, geometry: geo)
@@ -600,6 +933,32 @@ public struct CurveGraphCanvas: View {
         }
     }
 
+    private func drawRawTemperatureMarker(context: inout GraphicsContext, geometry: CurveGraphGeometry) {
+        let plot = geometry.plotRect
+        let rawX = geometry.position(forTemperatureC: rawTemperatureC, speedPercent: 0).x
+        let smoothX = geometry.position(forTemperatureC: currentTemperatureC, speedPercent: 0).x
+
+        var rawLine = Path()
+        rawLine.move(to: CGPoint(x: rawX, y: plot.minY))
+        rawLine.addLine(to: CGPoint(x: rawX, y: plot.maxY))
+        context.stroke(
+            rawLine,
+            with: .color(.primary.opacity(0.25)),
+            style: StrokeStyle(lineWidth: 1.0, dash: [2, 3])
+        )
+
+        if abs(rawTemperatureC - currentTemperatureC) >= 0.8 {
+            var gapBar = Path()
+            gapBar.move(to: CGPoint(x: min(rawX, smoothX), y: plot.minY + 4))
+            gapBar.addLine(to: CGPoint(x: max(rawX, smoothX), y: plot.minY + 4))
+            context.stroke(
+                gapBar,
+                with: .color(ThermalPalette.color(forTemperatureC: rawTemperatureC).opacity(0.45)),
+                style: StrokeStyle(lineWidth: 3.0, lineCap: .round)
+            )
+        }
+    }
+
     private func drawCurveAreaAndLine(context: inout GraphicsContext, geometry: CurveGraphGeometry) {
         guard let first = curve.points.first, let last = curve.points.last else { return }
         let plot = geometry.plotRect
@@ -618,50 +977,74 @@ public struct CurveGraphCanvas: View {
         areaPath.addLine(to: CGPoint(x: plot.minX, y: plot.maxY))
         areaPath.closeSubpath()
 
+        let coolColor = ThermalPalette.color(forTemperatureC: 40)
+        let warmColor = ThermalPalette.color(forTemperatureC: 65)
+        let hotColor = ThermalPalette.color(forTemperatureC: 85)
+
         context.fill(
             areaPath,
             with: .linearGradient(
-                Gradient(colors: [Color.accentColor.opacity(0.28), Color.accentColor.opacity(0.03)]),
-                startPoint: CGPoint(x: plot.midX, y: plot.minY),
-                endPoint: CGPoint(x: plot.midX, y: plot.maxY)
+                Gradient(colors: [
+                    coolColor.opacity(0.22),
+                    warmColor.opacity(0.24),
+                    hotColor.opacity(0.28)
+                ]),
+                startPoint: CGPoint(x: plot.minX, y: plot.midY),
+                endPoint: CGPoint(x: plot.maxX, y: plot.midY)
             )
         )
-        context.stroke(linePath, with: .color(.accentColor), style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+        context.stroke(
+            linePath,
+            with: .linearGradient(
+                Gradient(colors: [coolColor, warmColor, hotColor]),
+                startPoint: CGPoint(x: plot.minX, y: plot.midY),
+                endPoint: CGPoint(x: plot.maxX, y: plot.midY)
+            ),
+            style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round)
+        )
     }
 
     private func drawCurrentOperatingMarker(context: inout GraphicsContext, geometry: CurveGraphGeometry) {
         let plot = geometry.plotRect
         let markerPos = geometry.position(forTemperatureC: currentTemperatureC, speedPercent: currentSpeedPercent)
+        let markerColor = ThermalPalette.color(forTemperatureC: currentTemperatureC)
 
-        var vLine = Path()
-        vLine.move(to: CGPoint(x: markerPos.x, y: plot.minY))
-        vLine.addLine(to: CGPoint(x: markerPos.x, y: plot.maxY))
+        var guideLine = Path()
+        guideLine.move(to: CGPoint(x: markerPos.x, y: markerPos.y))
+        guideLine.addLine(to: CGPoint(x: markerPos.x, y: plot.maxY))
         context.stroke(
-            vLine,
-            with: .color(.orange.opacity(0.65)),
+            guideLine,
+            with: .color(markerColor.opacity(0.55)),
             style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])
         )
 
-        let haloRect = CGRect(x: markerPos.x - 6, y: markerPos.y - 6, width: 12, height: 12)
-        context.fill(Path(ellipseIn: haloRect), with: .color(.orange.opacity(0.28)))
+        let outerHalo = CGRect(x: markerPos.x - 9, y: markerPos.y - 9, width: 18, height: 18)
+        context.fill(Path(ellipseIn: outerHalo), with: .color(markerColor.opacity(0.16)))
 
-        let dotRect = CGRect(x: markerPos.x - 3.5, y: markerPos.y - 3.5, width: 7, height: 7)
-        context.fill(Path(ellipseIn: dotRect), with: .color(.orange))
+        let innerHalo = CGRect(x: markerPos.x - 6, y: markerPos.y - 6, width: 12, height: 12)
+        context.fill(Path(ellipseIn: innerHalo), with: .color(markerColor.opacity(0.28)))
+
+        let dotRect = CGRect(x: markerPos.x - 4, y: markerPos.y - 4, width: 8, height: 8)
+        context.fill(Path(ellipseIn: dotRect), with: .color(markerColor))
+        context.stroke(Path(ellipseIn: dotRect), with: .color(.white), lineWidth: 1.5)
     }
 
     private func drawControlNodes(context: inout GraphicsContext, geometry: CurveGraphGeometry) {
         for point in curve.points {
             let pos = geometry.position(for: point)
             let isSelected = (point.id == selectedPointID)
-            let radius: CGFloat = isSelected ? 6.5 : 5.0
+            let radius: CGFloat = isSelected ? 6.0 : 4.8
             let nodeRect = CGRect(x: pos.x - radius, y: pos.y - radius, width: radius * 2, height: radius * 2)
 
-            context.fill(Path(ellipseIn: nodeRect), with: .color(.white))
-            context.stroke(
-                Path(ellipseIn: nodeRect),
-                with: .color(isSelected ? .orange : .accentColor),
-                lineWidth: isSelected ? 2.5 : 2.0
-            )
+            if isSelected {
+                let haloRect = nodeRect.insetBy(dx: -3.5, dy: -3.5)
+                context.fill(Path(ellipseIn: haloRect), with: .color(Color.accentColor.opacity(0.25)))
+                context.fill(Path(ellipseIn: nodeRect), with: .color(Color.accentColor))
+                context.stroke(Path(ellipseIn: nodeRect), with: .color(.white), lineWidth: 2.0)
+            } else {
+                context.fill(Path(ellipseIn: nodeRect), with: .color(.white))
+                context.stroke(Path(ellipseIn: nodeRect), with: .color(Color.primary.opacity(0.65)), lineWidth: 1.8)
+            }
         }
     }
 }
