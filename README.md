@@ -17,6 +17,8 @@ open /Applications/FanSpeed.app
 
 The app asks for administrator approval once to install its privileged fan control helper.
 
+On first run, FanSpeed turns on Launch at Login so it starts automatically each time you log in. Change this anytime with the Launch at Login checkbox in the popover.
+
 ## Use
 
 Open FanSpeed from the macOS menu bar.

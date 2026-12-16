@@ -434,3 +434,82 @@ struct FanSpeedTests {
         }
     }
 }
+
+final class MockLoginItemService: LoginItemService {
+    var isEnabled: Bool
+    var shouldThrow = false
+    var registerCount = 0
+
+    init(isEnabled: Bool = false) {
+        self.isEnabled = isEnabled
+    }
+
+    func register() throws {
+        registerCount += 1
+        if shouldThrow {
+            throw CocoaError(.featureUnsupported)
+        }
+        isEnabled = true
+    }
+}
+
+struct LaunchAtLoginDefaultTests {
+    private let appURL = URL(fileURLWithPath: "/Applications/FanSpeed.app")
+
+    @Test("First run enables Launch at Login once and then respects the user choice")
+    func firstRunEnablesOnce() throws {
+        let suiteName = "local.fanspeed.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let service = MockLoginItemService()
+        #expect(LaunchAtLoginDefault.applyIfNeeded(service: service, defaults: defaults, bundleURL: appURL))
+        #expect(service.isEnabled)
+        #expect(service.registerCount == 1)
+
+        service.isEnabled = false
+        #expect(!LaunchAtLoginDefault.applyIfNeeded(service: service, defaults: defaults, bundleURL: appURL))
+        #expect(!service.isEnabled)
+        #expect(service.registerCount == 1)
+    }
+
+    @Test("Registration failure retries on the next launch")
+    func failureRetries() throws {
+        let suiteName = "local.fanspeed.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let service = MockLoginItemService()
+        service.shouldThrow = true
+        #expect(!LaunchAtLoginDefault.applyIfNeeded(service: service, defaults: defaults, bundleURL: appURL))
+        service.shouldThrow = false
+        #expect(LaunchAtLoginDefault.applyIfNeeded(service: service, defaults: defaults, bundleURL: appURL))
+        #expect(service.isEnabled)
+    }
+
+    @Test("Upgrades with saved settings keep their login item state")
+    func upgradeKeepsState() throws {
+        let suiteName = "local.fanspeed.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        defaults.set(FanControlMode.automatic.rawValue, forKey: FanController.modeDefaultsKey)
+        let service = MockLoginItemService()
+        #expect(!LaunchAtLoginDefault.applyIfNeeded(service: service, defaults: defaults, bundleURL: appURL))
+        #expect(service.registerCount == 0)
+        #expect(defaults.bool(forKey: LaunchAtLoginDefault.configuredKey))
+    }
+
+    @Test("Unbundled runs leave login items untouched")
+    func unbundledSkips() throws {
+        let suiteName = "local.fanspeed.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let service = MockLoginItemService()
+        let binaryURL = URL(fileURLWithPath: "/tmp/.build/debug")
+        #expect(!LaunchAtLoginDefault.applyIfNeeded(service: service, defaults: defaults, bundleURL: binaryURL))
+        #expect(service.registerCount == 0)
+        #expect(!defaults.bool(forKey: LaunchAtLoginDefault.configuredKey))
+    }
+}

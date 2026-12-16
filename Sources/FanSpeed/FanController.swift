@@ -82,8 +82,10 @@ public final class FanController: ObservableObject {
     private var lastAppliedRPM: Double?
     private var wasHardwareForced: Bool = false
 
+    public nonisolated static let modeDefaultsKey = "fanspeed.mode"
+
     private enum Keys {
-        static let mode = "fanspeed.mode"
+        static let mode = FanController.modeDefaultsKey
         static let lastCustomMode = "fanspeed.lastCustomMode"
         static let sensorSource = "fanspeed.sensorSource"
         static let displayStyle = "fanspeed.displayStyle"
