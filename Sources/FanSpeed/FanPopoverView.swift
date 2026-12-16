@@ -16,6 +16,12 @@ enum HUDStyle {
     static let hairline = Color.primary.opacity(0.09)
     static let activeBorder = Color.primary.opacity(0.24)
     static let track = Color.primary.opacity(0.09)
+
+    static func background(for scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 0.16, green: 0.17, blue: 0.18)
+            : Color(red: 0.95, green: 0.95, blue: 0.96)
+    }
 }
 
 enum ThermalPalette {
@@ -98,13 +104,33 @@ extension View {
 }
 
 public struct FanPopoverView: View {
+    static let backgroundOpacityKey = "fanspeed.popoverBackgroundOpacity"
+
     @ObservedObject var controller: FanController
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
+    @AppStorage(Self.backgroundOpacityKey) private var backgroundOpacity = 1.0
     @State private var manualInputText: String = ""
     @State private var selectedPointID: UUID?
     @State private var launchAtLoginEnabled: Bool = (SMAppService.mainApp.status == .enabled)
 
+    private let reduceTransparencyOverride: Bool?
+
+    private var reduceTransparency: Bool {
+        reduceTransparencyOverride ?? systemReduceTransparency
+    }
+
+    private var effectiveBackgroundOpacity: Double {
+        reduceTransparency ? 1 : min(max(backgroundOpacity, 0), 1)
+    }
+
     public init(controller: FanController) {
+        self.init(controller: controller, reduceTransparencyOverride: nil)
+    }
+
+    init(controller: FanController, reduceTransparencyOverride: Bool?) {
         self.controller = controller
+        self.reduceTransparencyOverride = reduceTransparencyOverride
     }
 
     public var body: some View {
@@ -140,6 +166,7 @@ public struct FanPopoverView: View {
         }
         .padding(14)
         .frame(width: 380)
+        .background(HUDStyle.background(for: colorScheme).opacity(effectiveBackgroundOpacity))
         .animation(.easeInOut(duration: 0.18), value: controller.mode)
         .animation(.easeInOut(duration: 0.18), value: controller.displayStyle)
         .onAppear {
@@ -948,6 +975,36 @@ public struct FanPopoverView: View {
                         .frame(width: 92)
                     }
                 }
+            }
+
+            HStack(spacing: 8) {
+                Slider(
+                    value: Binding(
+                        get: { effectiveBackgroundOpacity },
+                        set: { backgroundOpacity = $0 }
+                    ),
+                    in: 0...1,
+                    step: 0.05
+                ) {
+                    Text("Background Opacity")
+                        .font(.system(size: 11))
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .controlSize(.small)
+                .tint(HUDStyle.accent)
+                .disabled(reduceTransparency)
+                .help(
+                    reduceTransparency
+                        ? "Reduce Transparency in macOS keeps the background solid"
+                        : "Set the background to 100% for easier reading"
+                )
+
+                Text(effectiveBackgroundOpacity, format: .percent.precision(.fractionLength(0)))
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                    .frame(minWidth: 34, alignment: .trailing)
+                    .accessibilityHidden(true)
             }
 
             HStack {

@@ -91,13 +91,13 @@ enum FanSpeedApp {
         for mode in FanControlMode.allCases {
             controller.mode = mode
             let fileURL = dirURL.appendingPathComponent("preview_\(mode.rawValue).png")
-            let pixelSize = try AppDelegate.renderSnapshotPNG(controller: controller, to: fileURL)
+            let pixelSize = try AppDelegate.renderSnapshotPNG(controller: controller, to: fileURL, defaults: suite)
             print("Rendered \(fileURL.path) (\(Int(pixelSize.width))x\(Int(pixelSize.height)))")
         }
 
         let fanlessController = FanController(hardware: FanlessPreviewHardware(), defaults: suite)
         let fanlessURL = dirURL.appendingPathComponent("preview_fanless.png")
-        let fanlessSize = try AppDelegate.renderSnapshotPNG(controller: fanlessController, to: fanlessURL)
+        let fanlessSize = try AppDelegate.renderSnapshotPNG(controller: fanlessController, to: fanlessURL, defaults: suite)
         print("Rendered \(fanlessURL.path) (\(Int(fanlessSize.width))x\(Int(fanlessSize.height)))")
     }
 }

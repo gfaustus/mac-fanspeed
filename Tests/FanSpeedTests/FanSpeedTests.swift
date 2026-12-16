@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import FanSpeed
 
@@ -267,16 +269,96 @@ struct FanSpeedTests {
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
-        let controller = FanController(hardware: SMCClient(), defaults: defaults)
+        let fixture = ThermalSnapshot(
+            cpuPeakC: 52, cpuAverageC: 48, gpuPeakC: 44, systemWarmestC: 54, palmRestC: 32,
+            fans: [
+                FanReading(
+                    index: 0, actualRPM: 2400, minimumRPM: 1200, maximumRPM: 7200,
+                    targetRPM: 2400, isForcedMode: false
+                )
+            ]
+        )
+        let controller = FanController(hardware: MockFanHardware(snapshot: fixture), defaults: defaults)
         for mode in FanControlMode.allCases {
             controller.mode = mode
             let outURL = tempDir.appendingPathComponent("mode_\(mode.rawValue).png")
-            let size = try AppDelegate.renderSnapshotPNG(controller: controller, to: outURL)
+            let size = try AppDelegate.renderSnapshotPNG(controller: controller, to: outURL, defaults: defaults)
             #expect(size.width >= 380)
             #expect(size.height >= 220)
             let data = try Data(contentsOf: outURL)
             #expect(data.count > 2000)
         }
+    }
+
+    @Test(
+        "Popover background opacity renders over black and follows accessibility settings",
+        arguments: [ColorScheme.dark, .light]
+    )
+    @MainActor
+    func backgroundOpacityRendering(scheme: ColorScheme) throws {
+        let suiteName = "local.fanspeed.opacity.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let fixture = ThermalSnapshot(
+            cpuPeakC: 52, cpuAverageC: 48, gpuPeakC: 44, systemWarmestC: 54, palmRestC: 32, fans: []
+        )
+        let controller = FanController(hardware: MockFanHardware(snapshot: fixture), defaults: defaults)
+        let imageURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(suiteName).png")
+        defer { try? FileManager.default.removeItem(at: imageURL) }
+
+        func render(over backdrop: Color, reduceTransparency: Bool = false) throws -> NSBitmapImageRep {
+            _ = try AppDelegate.renderSnapshotPNG(
+                controller: controller, to: imageURL, defaults: defaults, backdrop: backdrop,
+                colorScheme: scheme, reduceTransparency: reduceTransparency
+            )
+            return try #require(NSBitmapImageRep(data: Data(contentsOf: imageURL)))
+        }
+
+        func backgroundRed(in image: NSBitmapImageRep) throws -> CGFloat {
+            // Sample the outside padding, away from cards and controls.
+            try #require(image.colorAt(x: 8, y: 8)?.usingColorSpace(.sRGB)).redComponent
+        }
+
+        func brightestHeaderText(in image: NSBitmapImageRep) -> CGFloat {
+            // The dark appearance uses light text. Sample the title away from the icon and temperature pill.
+            let scale = image.pixelsWide / 380
+            var brightest: CGFloat = 0
+            for y in (16 * scale)..<(38 * scale) {
+                for x in (54 * scale)..<(166 * scale) {
+                    if let red = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)?.redComponent {
+                        brightest = max(brightest, red)
+                    }
+                }
+            }
+            return brightest
+        }
+
+        let solidImage = try render(over: .black)
+        let solid = try backgroundRed(in: solidImage)
+        let solidOnWhite = try backgroundRed(in: render(over: .white))
+        let expectedRange = scheme == .dark ? 0.12...0.22 : 0.90...0.98
+        #expect(expectedRange.contains(solid))
+        #expect(abs(solid - solidOnWhite) < 0.01)
+
+        defaults.set(0.5, forKey: FanPopoverView.backgroundOpacityKey)
+        let halfOpacityImage = try render(over: .black)
+        let halfOpacity = try backgroundRed(in: halfOpacityImage)
+        #expect(halfOpacity > 0.02 && halfOpacity < solid - 0.03)
+        if scheme == .dark {
+            let solidText = brightestHeaderText(in: solidImage)
+            let halfOpacityText = brightestHeaderText(in: halfOpacityImage)
+            #expect(solidText > 0.8)
+            #expect(abs(solidText - halfOpacityText) < 0.02)
+        }
+
+        defaults.set(0, forKey: FanPopoverView.backgroundOpacityKey)
+        let transparent = try backgroundRed(in: render(over: .black))
+        let transparentOnWhite = try backgroundRed(in: render(over: .white))
+        let reducedTransparency = try backgroundRed(in: render(over: .black, reduceTransparency: true))
+        #expect(transparent < 0.01)
+        #expect(transparentOnWhite > 0.99)
+        #expect(abs(solid - reducedTransparency) < 0.01)
     }
 
     @Test("FanSmoothingState filters spikes, smooths ramps, and limits RPM slew rate")

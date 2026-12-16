@@ -70,12 +70,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    public static func renderSnapshotPNG(controller: FanController, to outputURL: URL) throws -> CGSize {
-        let view = FanPopoverView(controller: controller)
-            .background(Color(red: 0.16, green: 0.17, blue: 0.18))
-            .environment(\.colorScheme, .dark)
+    public static func renderSnapshotPNG(
+        controller: FanController,
+        to outputURL: URL,
+        defaults: UserDefaults = .standard,
+        backdrop: Color = .black,
+        colorScheme: ColorScheme = .dark,
+        reduceTransparency: Bool? = nil
+    ) throws -> CGSize {
+        let view = FanPopoverView(controller: controller, reduceTransparencyOverride: reduceTransparency)
+            .defaultAppStorage(defaults)
+            .background(backdrop)
+            .environment(\.colorScheme, colorScheme)
         let hostingView = NSHostingView(rootView: view)
-        hostingView.appearance = NSAppearance(named: .darkAqua)
+        hostingView.appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
         let fitting = hostingView.fittingSize
         let size = NSSize(width: max(380, fitting.width), height: max(260, fitting.height))
         hostingView.frame = NSRect(origin: .zero, size: size)

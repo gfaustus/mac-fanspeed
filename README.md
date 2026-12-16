@@ -27,6 +27,7 @@ Open FanSpeed from the macOS menu bar.
 2. Choose Custom for a temperature graph or fixed RPM target.
 3. Select a temperature source and smoothing level.
 4. Customize the menu bar to show temperature, fan speed, or both.
+5. Adjust **Background Opacity** at the bottom of the popover. The default of 100% gives you a solid background for easier reading over dark windows and wallpapers. FanSpeed remembers your choice, and macOS Reduce Transparency keeps the background solid when enabled.
 
 Fanless Macs run in temperature only mode.
 
