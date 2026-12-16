@@ -103,10 +103,16 @@ extension View {
     }
 }
 
+@MainActor
+final class FanPopoverNavigation: ObservableObject {
+    @Published var showsSettings = false
+}
+
 public struct FanPopoverView: View {
     static let backgroundOpacityKey = "fanspeed.popoverBackgroundOpacity"
 
     @ObservedObject var controller: FanController
+    @StateObject private var navigation: FanPopoverNavigation
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @AppStorage(Self.backgroundOpacityKey) private var backgroundOpacity = 1.0
@@ -128,12 +134,41 @@ public struct FanPopoverView: View {
         self.init(controller: controller, reduceTransparencyOverride: nil)
     }
 
-    init(controller: FanController, reduceTransparencyOverride: Bool?) {
+    init(
+        controller: FanController,
+        reduceTransparencyOverride: Bool?,
+        navigation: FanPopoverNavigation? = nil
+    ) {
         self.controller = controller
         self.reduceTransparencyOverride = reduceTransparencyOverride
+        _navigation = StateObject(wrappedValue: navigation ?? FanPopoverNavigation())
     }
 
     public var body: some View {
+        Group {
+            if navigation.showsSettings {
+                settingsSection
+            } else {
+                mainSection
+            }
+        }
+        .padding(14)
+        .frame(width: 380)
+        .background(HUDStyle.background(for: colorScheme).opacity(effectiveBackgroundOpacity))
+        .animation(.easeInOut(duration: 0.18), value: controller.mode)
+        .animation(.easeInOut(duration: 0.18), value: controller.displayStyle)
+        .onAppear {
+            syncManualText()
+            if selectedPointID == nil {
+                selectedPointID = controller.curve.points.first?.id
+            }
+        }
+        .onChange(of: controller.manualRPM) { _ in
+            syncManualText()
+        }
+    }
+
+    private var mainSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             headerSection
 
@@ -163,21 +198,6 @@ public struct FanPopoverView: View {
             }
 
             footerSection
-        }
-        .padding(14)
-        .frame(width: 380)
-        .background(HUDStyle.background(for: colorScheme).opacity(effectiveBackgroundOpacity))
-        .animation(.easeInOut(duration: 0.18), value: controller.mode)
-        .animation(.easeInOut(duration: 0.18), value: controller.displayStyle)
-        .onAppear {
-            syncManualText()
-            if selectedPointID == nil {
-                selectedPointID = controller.curve.points.first?.id
-            }
-            launchAtLoginEnabled = (SMAppService.mainApp.status == .enabled)
-        }
-        .onChange(of: controller.manualRPM) { _ in
-            syncManualText()
         }
     }
 
@@ -931,38 +951,91 @@ public struct FanPopoverView: View {
     }
 
     private var footerSection: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 8) {
-                Toggle(controller.hasFans ? "Menu Bar" : "Show Temp in Menu Bar", isOn: $controller.showMenuBarText)
+        HStack(spacing: 8) {
+            Button {
+                navigation.showsSettings = true
+            } label: {
+                Label("Settings", systemImage: "gearshape")
+            }
+            .help("Open FanSpeed settings")
+
+            Spacer(minLength: 8)
+
+            Button {
+                controller.refresh()
+            } label: {
+                Label("Refresh", systemImage: "arrow.clockwise")
+            }
+
+            Button("Quit") {
+                NSApp.terminate(nil)
+            }
+            .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.borderless)
+        .font(.system(size: 11))
+        .controlSize(.small)
+        .hudCard(padding: 8)
+    }
+
+    private var settingsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Button {
+                    navigation.showsSettings = false
+                } label: {
+                    Label("Back", systemImage: "chevron.left")
+                }
+                .buttonStyle(.borderless)
+                .font(.system(size: 11))
+                .controlSize(.small)
+
+                Text("Settings")
+                    .font(.system(size: 13, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+
+                Spacer()
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Toggle(
+                        controller.hasFans ? "Show Menu Bar Readings" : "Show Temp in Menu Bar",
+                        isOn: $controller.showMenuBarText
+                    )
                     .toggleStyle(HUDCheckboxStyle())
                     .font(.system(size: 11))
 
-                Spacer(minLength: 4)
+                    Spacer(minLength: 4)
 
-                if controller.hasFans && controller.showMenuBarText {
-                    Picker(
-                        "Display",
-                        selection: Binding(
+                    if controller.hasFans && controller.showMenuBarText {
+                        Picker("Menu Bar Display", selection: Binding(
                             get: { controller.displayStyle },
                             set: { style in
                                 DispatchQueue.main.async {
                                     controller.displayStyle = style
                                 }
                             }
-                        )
-                    ) {
-                        ForEach(MenuBarDisplayStyle.allCases) { style in
-                            Text(style.title).tag(style)
+                        )) {
+                            ForEach(MenuBarDisplayStyle.allCases) { style in
+                                Text(style.title).tag(style)
+                            }
                         }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .controlSize(.mini)
+                        .frame(width: 132)
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .controlSize(.mini)
-                    .frame(width: 132)
+                }
 
-                    if controller.displayStyle != .fanSpeedOnly && controller.mode == .manual {
+                if controller.hasFans && controller.showMenuBarText &&
+                    controller.displayStyle != .fanSpeedOnly && controller.mode == .manual {
+                    HStack {
+                        Text("Menu Bar Sensor")
+                            .font(.system(size: 11))
+                        Spacer()
                         hudMenuPicker(
-                            title: "Sensor",
+                            title: "Menu Bar Sensor",
                             selection: controller.sensorSource,
                             options: TemperatureSensorSource.allCases,
                             optionTitle: \.title,
@@ -975,77 +1048,62 @@ public struct FanPopoverView: View {
                         .frame(width: 92)
                     }
                 }
+
+                backgroundOpacitySetting
             }
+            .hudCard(padding: 8)
 
-            HStack(spacing: 8) {
-                Slider(
-                    value: Binding(
-                        get: { effectiveBackgroundOpacity },
-                        set: { backgroundOpacity = $0 }
-                    ),
-                    in: 0...1,
-                    step: 0.05
-                ) {
-                    Text("Background Opacity")
-                        .font(.system(size: 11))
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-                .controlSize(.small)
-                .tint(HUDStyle.accent)
-                .disabled(reduceTransparency)
-                .help(
-                    reduceTransparency
-                        ? "Reduce Transparency in macOS keeps the background solid"
-                        : "Set the background to 100% for easier reading"
-                )
-
-                Text(effectiveBackgroundOpacity, format: .percent.precision(.fractionLength(0)))
-                    .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .fixedSize()
-                    .frame(minWidth: 34, alignment: .trailing)
-                    .accessibilityHidden(true)
-            }
-
-            HStack {
+            VStack(alignment: .leading, spacing: 8) {
                 Toggle("Launch at Login", isOn: Binding(
                     get: { launchAtLoginEnabled },
-                    set: { newValue in
-                        updateLaunchAtLogin(newValue)
-                    }
+                    set: updateLaunchAtLogin
                 ))
                 .toggleStyle(HUDCheckboxStyle())
-                .font(.system(size: 11))
 
                 if controller.hasFans {
-                    Spacer(minLength: 8)
                     Toggle("Restore on Quit", isOn: $controller.restoreAutomaticOnQuit)
                         .toggleStyle(HUDCheckboxStyle())
-                        .font(.system(size: 11))
-                        .lineLimit(1)
                 }
-
-                Spacer(minLength: 8)
-
-                Button {
-                    controller.refresh()
-                } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
-                        .font(.system(size: 11))
-                }
-                .buttonStyle(.borderless)
-                .controlSize(.small)
-
-                Button("Quit") {
-                    NSApp.terminate(nil)
-                }
-                .buttonStyle(.borderless)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .controlSize(.small)
             }
+            .font(.system(size: 11))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .hudCard(padding: 8)
         }
-        .hudCard(padding: 8)
+        .onAppear {
+            launchAtLoginEnabled = (SMAppService.mainApp.status == .enabled)
+        }
+    }
+
+    private var backgroundOpacitySetting: some View {
+        HStack(spacing: 8) {
+            Slider(
+                value: Binding(
+                    get: { effectiveBackgroundOpacity },
+                    set: { backgroundOpacity = $0 }
+                ),
+                in: 0...1,
+                step: 0.05
+            ) {
+                Text("Background Opacity")
+                    .font(.system(size: 11))
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .controlSize(.small)
+            .tint(HUDStyle.accent)
+            .disabled(reduceTransparency)
+            .help(
+                reduceTransparency
+                    ? "Reduce Transparency in macOS keeps the background solid"
+                    : "Set the background to 100% for easier reading"
+            )
+
+            Text(effectiveBackgroundOpacity, format: .percent.precision(.fractionLength(0)))
+                .font(.system(size: 11).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .fixedSize()
+                .frame(minWidth: 34, alignment: .trailing)
+                .accessibilityHidden(true)
+        }
     }
 
     private func syncManualText() {

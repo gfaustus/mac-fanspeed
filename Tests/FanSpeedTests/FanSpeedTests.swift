@@ -1,7 +1,9 @@
 import AppKit
+import CoreML
 import Foundation
 import SwiftUI
 import Testing
+import Vision
 @testable import FanSpeed
 
 final class MockFanHardware: FanHardwareControlling, @unchecked Sendable {
@@ -288,6 +290,59 @@ struct FanSpeedTests {
             let data = try Data(contentsOf: outURL)
             #expect(data.count > 2000)
         }
+    }
+
+    @Test("The main popover discloses preferences through Settings", arguments: [true, false])
+    @MainActor
+    func settingsSubmenuRendering(hasFans: Bool) throws {
+        let suiteName = "local.fanspeed.settings.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let fan = FanReading(
+            index: 0, actualRPM: 2400, minimumRPM: 1200, maximumRPM: 7200,
+            targetRPM: 2400, isForcedMode: false
+        )
+        let fixture = ThermalSnapshot(
+            cpuPeakC: 52, cpuAverageC: 48, gpuPeakC: 44, systemWarmestC: 54, palmRestC: 32,
+            fans: hasFans ? [fan] : []
+        )
+        let controller = FanController(hardware: MockFanHardware(snapshot: fixture), defaults: defaults)
+        let imageURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(suiteName).png")
+        defer { try? FileManager.default.removeItem(at: imageURL) }
+        defaults.set(0.65, forKey: FanPopoverView.backgroundOpacityKey)
+
+        func visibleText(showsSettings: Bool) throws -> String {
+            _ = try AppDelegate.renderSnapshotPNG(
+                controller: controller, to: imageURL, defaults: defaults,
+                reduceTransparency: false, showsSettings: showsSettings
+            )
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            if #available(macOS 14, *) {
+                let cpu = try request.supportedComputeStageDevices[.main]?.first {
+                    if case .cpu = $0 { return true }
+                    return false
+                }
+                request.setComputeDevice(cpu, for: .main)
+            }
+            try VNImageRequestHandler(url: imageURL).perform([request])
+            return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+        }
+
+        let main = try visibleText(showsSettings: false)
+        let settings = try visibleText(showsSettings: true)
+        #expect(main.contains("Settings"))
+        #expect(main.contains("Refresh"))
+        #expect(settings.contains("Back"))
+        #expect(settings.contains("65%"))
+        #expect(!settings.contains("Refresh"))
+        for label in ["Background Opacity", "Launch at Login", hasFans ? "Show Menu Bar Readings" : "Show Temp in Menu Bar"] {
+            #expect(!main.contains(label))
+            #expect(settings.contains(label))
+        }
+        #expect(!main.contains("Restore on Quit"))
+        #expect(settings.contains("Restore on Quit") == hasFans)
     }
 
     @Test(

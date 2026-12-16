@@ -2,10 +2,11 @@ import AppKit
 import SwiftUI
 
 @MainActor
-public final class AppDelegate: NSObject, NSApplicationDelegate {
+public final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     public let controller = FanController()
     private var statusItem: NSStatusItem?
     private let popover = NSPopover()
+    private let popoverNavigation = FanPopoverNavigation()
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -25,7 +26,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         popover.contentSize = NSSize(width: 380, height: 360)
         popover.behavior = .transient
         popover.animates = true
-        popover.contentViewController = NSHostingController(rootView: FanPopoverView(controller: controller))
+        popover.delegate = self
+        popover.contentViewController = NSHostingController(rootView: FanPopoverView(
+            controller: controller, reduceTransparencyOverride: nil, navigation: popoverNavigation
+        ))
 
         controller.onStatusBarChange = { [weak self] in
             self?.updateStatusButton()
@@ -44,6 +48,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     public func applicationWillTerminate(_ notification: Notification) {
         controller.shutDown()
+    }
+
+    public func popoverDidClose(_ notification: Notification) {
+        popoverNavigation.showsSettings = false
     }
 
     public func updateStatusButton() {
@@ -76,9 +84,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         defaults: UserDefaults = .standard,
         backdrop: Color = .black,
         colorScheme: ColorScheme = .dark,
-        reduceTransparency: Bool? = nil
+        reduceTransparency: Bool? = nil,
+        showsSettings: Bool = false
     ) throws -> CGSize {
-        let view = FanPopoverView(controller: controller, reduceTransparencyOverride: reduceTransparency)
+        let navigation = FanPopoverNavigation()
+        navigation.showsSettings = showsSettings
+        let view = FanPopoverView(
+            controller: controller, reduceTransparencyOverride: reduceTransparency, navigation: navigation
+        )
             .defaultAppStorage(defaults)
             .background(backdrop)
             .environment(\.colorScheme, colorScheme)
